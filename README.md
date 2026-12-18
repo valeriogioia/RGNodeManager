@@ -4,12 +4,24 @@ RGNode Manager lets you read and change your radio node’s settings from a Mac.
 
 **You need a radio node running the [RGNode firmware](https://github.com/lucamartinetti/RGNode).** Install the firmware on a compatible board before using this app.
 
+## Download and install
+
+**[Download RGNode Manager 0.1.0 for Apple Silicon](https://github.com/valeriogioia/RGNodeManager/releases/download/v0.1.0/RGNode-Manager-0.1.0-macOS-arm64.zip)** · [Release notes and SHA-256 checksum](https://github.com/valeriogioia/RGNodeManager/releases/tag/v0.1.0)
+
+This preview runs on macOS 14 Sonoma or later. It includes Reticulum and LXMF. No separate installation or build is needed.
+
+1. Download the app ZIP above and extract it. Move **RGNode Manager.app** to **Applications**.
+2. Open the app. This preview uses an ad hoc signature and has not been notarized by Apple.
+3. If macOS cannot verify the developer, dismiss the alert. If you trust the download, go to **System Settings → Privacy & Security**, find RGNode Manager under **Security** and choose **Open Anyway**. Confirm when prompted. [Apple’s instructions](https://support.apple.com/guide/mac-help/mh40616/mac) explain this one-time exception.
+
+If macOS reports malware or a damaged app, stop and check the download.
+
 ![LoRa radio settings with changes to spreading factor and transmit power ready for review](docs/screenshots/LoRa.png)
 
 ## What you need
 
 - **A compatible node.** [RGNode 2.0.3](https://github.com/lucamartinetti/RGNode/blob/main/CHANGELOG.md) introduced remote settings on the Heltec V4 and V4 R8. Some settings require newer firmware. You’ll need access to the board’s setup page once to authorize the app.
-- **A Mac with Apple Silicon** running macOS 14 Sonoma or later. The packaged app includes everything it needs to connect. You don’t need to install Python or Reticulum separately.
+- **A Mac with Apple Silicon** running macOS 14 Sonoma or later.
 - **A way to reach the node over Reticulum.** Connect through one or more TCP servers, an existing local Reticulum instance or a USB RNode. The app sends requests and receives replies as LXMF messages.
 
 ## Screenshots
