@@ -1,0 +1,19 @@
+RGNode Manager is an independent project. Its original code is provided under
+the MIT License in LICENSE. It communicates with RGNode over the documented
+settings protocol. RGNode firmware is not included.
+
+The packaged application includes components distributed under their own
+terms. See the Licenses directory in the application resources for notices.
+
+Reticulum and LXMF by Mark Qvist use the Reticulum License. Read both
+licenses before use or redistribution, including the restrictions on systems
+intended to harm people and on AI or machine learning training datasets.
+
+https://github.com/markqvist/Reticulum
+https://github.com/markqvist/LXMF
+https://github.com/pyserial/pyserial
+https://www.python.org/
+https://cryptography.io/
+https://cffi.readthedocs.io/
+https://github.com/eliben/pycparser
+https://pyinstaller.org/

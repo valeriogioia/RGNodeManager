@@ -1,0 +1,59 @@
+# Engineering guide
+
+## Build and verify
+
+Use an Apple Silicon Mac, Xcode with Swift 6, the macOS SDK and command-line developer tools. Network access is required for the initial build. The target is arm64 on macOS 14 or later.
+
+```sh
+tools/build.sh
+tools/verify.sh
+```
+
+The build script verifies a pinned [standalone CPython](https://github.com/astral-sh/python-build-standalone) archive, creates a virtual environment in `.build/venv`, installs `tools/requirements.txt`, and freezes the Reticulum process with PyInstaller. Reticulum enumerates its interface modules at runtime, so their files must be present in the bundle. SwiftPM builds the native executable. The app includes licenses, artwork, the helper, Python and native libraries. The build outputs are `dist/RGNode Manager.app` and `dist/RGNode-Manager.zip`.
+
+`tools/verify.sh` extracts the ZIP in a fresh directory, checks code signatures, deployment targets and linked libraries, builds the Swift package, runs the test suites, and launches the extracted helper with a fresh identity and TCP loopback listener. A plain `swift build` creates the UI executable alone. Use the packaged app for real connections.
+
+Run individual checks after building with these commands.
+
+```sh
+swift build
+swift test
+.build/venv/bin/python -m unittest discover -s Engine -v
+.build/venv/bin/python tools/gen_vectors.py
+```
+
+`tools/gen_vectors.py` prints the deterministic `SAMPLE` fixture for `Engine/test_protocol.py`. It uses synthetic counters and independent byte layouts. For a protocol change, compare the generated frames with the [RGNode wire specification](https://github.com/lucamartinetti/RGNode/blob/main/FIRMWARE_UPDATE.md) and update the fixture. The Python integration suite starts isolated Reticulum processes on loopback with fresh keys. Only the test peers reduce the work factor of their announces. Physical radio behavior, propagation delays, Keychain prompts and firmware rollback on an actual device require separate checks.
+
+## Signing for distribution
+
+Local builds use ad hoc signing. For distribution outside the Mac App Store, use a [Developer ID Application certificate](https://developer.apple.com/developer-id/) and its private key in the signing Mac's Keychain. In Xcode, use **Settings → Accounts → Manage Certificates** for the appropriate Apple Developer Program team. Run `security find-identity -v -p codesigning` to find the certificate. Set `SIGN_IDENTITY` to the exact certificate name or its SHA-1 fingerprint for the build.
+
+```sh
+SIGN_IDENTITY="Developer ID Application: Example Organization (TEAMID)" tools/build.sh
+tools/verify.sh
+```
+
+With that environment variable, the build signs the native libraries, the helper and finally the app, using Hardened Runtime and a secure timestamp. Check the app on a clean Mac before distributing it.
+
+Follow [Apple's notarization guide](https://developer.apple.com/documentation/security/notarizing-macos-software-before-distribution/). Create a Keychain profile interactively. Keep authentication material out of the source tree, command history and build logs.
+
+```sh
+xcrun notarytool store-credentials "RGNodeManager-Notary"
+tools/notarize.sh --submit "RGNodeManager-Notary"
+```
+
+The second command submits the signed app to Apple, waits for a decision, attaches and validates the ticket, runs Gatekeeper assessment and rebuilds the ZIP with the ticket included. Neither a normal build nor verification submits the app.
+
+## Architecture
+
+- `Sources/RGNodeManager` contains the SwiftUI screens, Keychain access, profile, draft and connection lifecycles. The TCP test uses Network.framework. It measures the connection handshake only.
+- `Engine/engine.py` owns one Reticulum instance per process. Communication with the app uses bounded JSON lines over private stdin and stdout. Startup passes the identity through this pipe. The helper accepts `start`, `read`, `set`, `cancel` and `shutdown`. Requests and events share a UUID. The app ignores late events for stale operations or processes.
+- `Engine/protocol.py` encodes and decodes RGNode settings, enforces ranges and transaction size, and tracks command tickets. Replies must be signed for this local destination by the selected LXMF source. The transport checks the custom type, payload type and bounds before forwarding a frame.
+- For a read, request an ordered list of field IDs, consume each returned prefix and request the remaining suffix. A missing reply leaves the completed pages intact. An unsupported field counts as checked. Cached data is unavailable for editing until refreshed.
+- A write starts with a status query. The engine submits the changed fields under a fresh ticket, waits for the matching trial, reads the changed fields back and confirms the same change ID. For credentials, the node exposes presence only. Cancellation during a trial requests rollback when possible. A lost final reply can leave the outcome unknown. Check the node before retrying.
+
+## Local data
+
+The login Keychain holds the updater identity. An exported `.rgbackup` contains a version header, a 16-byte salt, a random nonce, the AES-GCM ciphertext and tag. PBKDF2-HMAC-SHA256 with 600,000 iterations derives a 256-bit key. A raw Reticulum identity has 64 bytes with no integrity metadata. Check its displayed address before completing restoration.
+
+The profile is in `~/Library/Application Support/RGNode Manager/profile.json`. The adjacent `Network` directory holds generated Reticulum configuration and runtime state. A backup covers the updater identity only. Protect both the profile and runtime state. Never include these paths' contents in bug reports.

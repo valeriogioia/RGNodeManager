@@ -1,0 +1,301 @@
+"""Isolated transport tests, using real Reticulum and LXMF over loopback."""
+
+import base64
+from collections import deque
+import hashlib
+import io
+import json
+import os
+from pathlib import Path
+import select
+import socket
+import struct
+import subprocess
+import sys
+import tempfile
+import threading
+from types import SimpleNamespace
+import unittest
+from unittest.mock import patch
+import uuid
+import LXMF
+import RNS
+import engine
+
+
+def frame(**overrides):
+    """Build a message-like object for exercising the inbound trust boundary."""
+    fields = dict(signature_validated=True, destination_hash=b"local", source_hash=b"node",
+                  fields={0xFB: b"rgfw", 0xFC: b"\x12\x01\x00"})
+    return SimpleNamespace(**(fields | overrides))
+
+
+class TransportTests(unittest.TestCase):
+    """Check configuration, cancellation and radio input without any interfaces."""
+
+    def setUp(self):
+        """Construct only the per-session message queue for the transport tests."""
+        self.session = engine.Session.__new__(engine.Session)
+        self.session.local = SimpleNamespace(hash=b"local")
+        self.session.node = SimpleNamespace(hash=b"node")
+        self.session.arrived = threading.Condition()
+        self.session.replies = deque(maxlen=32)
+        self.session.cancelled = threading.Event()
+        self.session.progress = lambda **fields: None
+
+    def test_inbound_validation(self):
+        """Reject foreign, unauthenticated, malformed and oversized replies."""
+        for message in (
+            frame(signature_validated=False), frame(destination_hash=b"other"), frame(source_hash=b"other"),
+            frame(fields=[]), frame(fields={0xFB: b"test", 0xFC: b"data"}),
+            frame(fields={0xFB: b"rgfw", 0xFC: b"x" * 276}),
+            frame(fields={0xFB: b"rgfw", 0xFC: ""}), frame(fields={0xFB: b"rgfw", 0xFC: b""}),
+        ):
+            self.session.receive(message)
+        self.assertFalse(self.session.replies)
+        self.session.receive(frame())
+        self.assertEqual(self.session.replies[0][1], b"\x12\x01\x00")
+
+    def test_retry_filter_and_timeout(self):
+        """Ignore old pages and unmatched operations, keeping retries bounded."""
+        self.session.receive(frame())
+        with patch.object(engine, "REPLY_WINDOWS", (0.01, 0.01)), patch.object(
+            self.session, "request_path"
+        ), patch.object(self.session, "announce"), patch.object(self.session, "transmit") as transmit:
+            with self.assertRaises(TimeoutError):
+                self.session.ask(b"\x08\x01", 0x12)
+            self.assertEqual(transmit.call_count, 2)
+            transmit.side_effect = lambda _: self.session.receive(frame())
+            with self.assertRaises(TimeoutError):
+                self.session.ask(b"\x08\x01", 0x10)
+            with self.assertRaises(TimeoutError):
+                self.session.ask(b"\x08\x02", 0x12, accepts=lambda reply: reply[1] == 2)
+
+    def test_cancellation(self):
+        """Only explicit rollback traffic may continue after cancellation."""
+        self.session.cancelled.set()
+        with patch.object(self.session, "transmit", side_effect=lambda _: self.session.receive(frame())) as send:
+            with self.assertRaises(InterruptedError):
+                self.session.ask(b"\x08\x01", 0x12)
+            send.assert_not_called()
+            self.assertEqual(self.session.ask(b"\x08\x01", 0x12, allow_cancel=True), b"\x12\x01\x00")
+
+    def test_configs(self):
+        """Keep host and serial values from injecting additional RNS settings."""
+        servers = [{"host": "127.0.0.1", "port": "4321"}, {"host": "example.org", "port": "1234"}]
+        config = engine.tcp_interfaces(servers)
+        self.assertEqual(config.count("TCPClientInterface"), 2)
+        for host, port in (("bad\nother = true", "1"), ("localhost", "1\n"), ("localhost", "65536")):
+            with self.assertRaises(engine.EngineError):
+                engine.tcp_interfaces([{"host": host, "port": port}])
+        radio = dict(usb="/dev/cu.test", usbFreq="915.125001", usbBW="31.25 kHz",
+                     usbSF="SF9", usbCR="4/5", usbPower="14")
+        with patch.object(Path, "is_char_device", return_value=True):
+            config = engine.usb_interface(radio)
+            self.assertIn("frequency = 915125001", config)
+            self.assertIn("bandwidth = 31250", config)
+            with self.assertRaises(engine.EngineError):
+                engine.usb_interface(radio | dict(usb="/dev/cu.test\noption = true"))
+
+    def test_bounded_input(self):
+        """Do not echo malformed requests or the delivery identity."""
+        output = io.BytesIO()
+        bridge = engine.Bridge(output)
+        bridge.serve(io.BytesIO(b"x" * (engine.MAX_LINE + 5)))
+        self.assertEqual(output.getvalue(), b"")
+        request = dict(id=str(uuid.uuid4()), op="start", identity="undecodable")
+        bridge.serve(io.BytesIO(json.dumps(request).encode() + b"\n"))
+        self.assertEqual(json.loads(output.getvalue())["event"], "error")
+        self.assertNotIn(b"undecodable", output.getvalue())
+
+
+class Peer:
+    """A minimal in-memory settings responder with an ephemeral LXMF address."""
+
+    def __init__(self, path, port):
+        """Expose a TCP server on loopback only, with no configured peers."""
+        path.mkdir()
+        (path / "config").write_text(
+            "[reticulum]\nshare_instance = No\nenable_transport = No\n[interfaces]\n"
+            "[[Test]]\ntype = TCPServerInterface\nenabled = Yes\n"
+            f"listen_ip = 127.0.0.1\nlisten_port = {port}\n"
+        )
+        self.runtime = RNS.Reticulum(configdir=str(path), loglevel=RNS.LOG_NONE)
+        self.identity = RNS.Identity()
+        self.router = LXMF.LXMRouter(identity=self.identity, storagepath=str(path), autopeer=False)
+        self.local = self.router.register_delivery_identity(self.identity)
+        self.router.register_delivery_callback(self.handle)
+        self.state = 0
+        self.change = bytes(4)
+        self.ticket = os.urandom(4)
+        self.name = b"Test"
+
+    def handle(self, message):
+        """Reply to authenticated requests, deliberately paging reads one field at a time."""
+        if not message.signature_validated or message.fields.get(0xFB) != b"rgfw":
+            return
+        data = message.fields.get(0xFC)
+        if not isinstance(data, bytes) or len(data) not in range(1, 276):
+            return
+        if data[0] == 8:
+            if len(data) < 2:
+                return
+            value = bytes([len(self.name)]) + self.name if data[1] == 1 else b"\xff"
+            reply = bytes([0x12, data[1]]) + value
+        else:
+            if data[0] not in (3, 9, 10) or (data[0] != 3 and (len(data) < 9 or data[-4:] != self.ticket)):
+                return
+            if data[0] == 9:
+                self.change = hashlib.sha256(data[3:-4]).digest()[:4]
+                self.name = data[5:-4]
+                self.state = 9
+            elif data[0] == 3 and self.state == 9:
+                self.state = 10
+            elif data[0] == 10 and self.state == 10 and data[1:5] == self.change:
+                self.state = 0
+                self.change = bytes(4)
+            self.ticket = os.urandom(4)
+            reply = struct.pack(">BBBBI4sHH4s", 0x10, self.state, 0, 0, 1, self.change, 15, 0, self.ticket)
+        target = RNS.Destination(RNS.Identity.recall(message.source_hash),
+                                 RNS.Destination.OUT, RNS.Destination.SINGLE, "lxmf", "delivery")
+        outgoing = LXMF.LXMessage(target, self.local, fields={0xFB: b"rgfw", 0xFC: reply},
+                                  desired_method=LXMF.LXMessage.OPPORTUNISTIC)
+        outgoing.pack()
+        outgoing.send()
+
+
+class LoopbackTests(unittest.TestCase):
+    """Exchange real signed packets between isolated Python processes."""
+
+    def launch(self, *args, cwd=None):
+        """Start a child with unbuffered pipes and always release its network resources."""
+        process = subprocess.Popen(args, cwd=cwd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, bufsize=0)
+        self.addCleanup(self.close, process)
+        return process
+
+    @staticmethod
+    def close(process):
+        """Let RNS exit normally after EOF, bounding teardown on failure."""
+        process.stdin.close()
+        try:
+            process.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            process.kill()
+            process.wait()
+        process.stdout.close()
+
+    def line(self, process, timeout=30):
+        """Wait for a complete line without hanging the suite on a failed connection."""
+        self.assertTrue(select.select([process.stdout], [], [], timeout)[0], "Timed out waiting for child")
+        result = process.stdout.readline()
+        self.assertTrue(result, "Child exited before responding")
+        return result
+
+    def request(self, operation, **fields):
+        """Collect all progress events and the final reply for one request."""
+        identifier = str(uuid.uuid4())
+        request = dict(id=identifier, op=operation, **fields)
+        self.client.stdin.write(json.dumps(request).encode() + b"\n")
+        events = []
+        while True:
+            event = json.loads(self.line(self.client))
+            self.assertEqual(event["id"], identifier)
+            self.assertNotEqual(event["event"], "error", event.get("message"))
+            events.append(event)
+            if event["event"] == "done":
+                return events
+
+    def test_shared_instance_attachment(self):
+        """Attach to a real isolated RNS daemon on dedicated loopback ports."""
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        root = Path(directory.name)
+        with socket.socket() as shared, socket.socket() as control:
+            shared.bind(("127.0.0.1", 0))
+            control.bind(("127.0.0.1", 0))
+            port, rpc = shared.getsockname()[1], control.getsockname()[1]
+        (root / "config").write_text(
+            "[reticulum]\nshare_instance = Yes\nshared_instance_type = tcp\n"
+            f"shared_instance_port = {port}\ninstance_control_port = {rpc}\n[interfaces]\n"
+        )
+        daemon = self.launch(sys.executable, __file__, "--daemon", cwd=root)
+        self.assertEqual(self.line(daemon).strip(), b"ready")
+        storage = root / "client"
+        storage.mkdir()
+        self.client = self.launch(sys.executable, __file__, "--attached", str(port), cwd=storage)
+        identity = RNS.Identity()
+        start = self.request("start", storage=str(storage), link={"mode": "Local instance"},
+                             identity=base64.b64encode(identity.get_private_key()).decode())
+        self.assertEqual(start[-1]["address"], RNS.Destination.hash(identity, "lxmf", "delivery").hex())
+
+        # A stale or wrong address will never resolve on this isolated daemon.
+        identifier = str(uuid.uuid4())
+        command = dict(id=identifier, op="read", keys=["name"], node=os.urandom(16).hex())
+        self.client.stdin.write(json.dumps(command).encode() + b"\n")
+        self.assertEqual(json.loads(self.line(self.client))["event"], "progress")
+        self.client.stdin.write(json.dumps(dict(id=identifier, op="cancel")).encode() + b"\n")
+        while (event := json.loads(self.line(self.client, timeout=3)))["event"] == "progress":
+            continue
+        self.assertEqual(event["id"], identifier)
+        self.assertEqual(event["event"], "error")
+        self.assertIn("cancelled", event["message"])
+
+    def test_signed_pages_and_trial(self):
+        """Use generated keys and a real TCP client to verify read, change and confirmation."""
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        root = Path(directory.name)
+        with socket.socket() as sock:
+            sock.bind(("127.0.0.1", 0))
+            port = sock.getsockname()[1]
+        offline = socket.socket()
+        self.addCleanup(offline.close)
+        offline.bind(("127.0.0.1", 0))
+        node = self.launch(sys.executable, __file__, "--peer", str(root / "peer"), str(port))
+        address = self.line(node).strip().decode()
+        self.assertRegex(address, r"^[0-9a-f]{32}$")
+        identity = RNS.Identity()
+        secret = identity.get_private_key()
+        link = {"mode": "TCP servers", "servers": [
+            {"host": "127.0.0.1", "port": str(offline.getsockname()[1])},
+            {"host": "127.0.0.1", "port": str(port)},
+        ]}
+        storage = root / "client"
+        storage.mkdir()
+        self.client = self.launch(sys.executable, __file__, "--client", cwd=storage)
+        start = self.request("start", storage=str(storage), identity=base64.b64encode(secret).decode(), link=link)
+        self.assertEqual(start[-1]["address"], RNS.Destination.hash(identity, "lxmf", "delivery").hex())
+        pages = self.request("read", node=address, keys=["name", "wifi"])
+        self.assertEqual(pages[-1]["values"], {"name": "Test"})
+        self.assertEqual(pages[-2]["unsupported"], ["wifi"])
+        trial = self.request("set", node=address, values={"name": "Updated"})
+        self.assertEqual(trial[-1]["values"], {"name": "Updated"})
+        self.assertIn(3, [event.get("step") for event in trial])
+        self.client.stdin.close()
+        self.assertEqual(self.client.wait(timeout=10), 0)
+        for file in storage.rglob("*"):
+            if file.is_file():
+                data = file.read_bytes()
+                self.assertFalse(secret in data or base64.b64encode(secret) in data)
+
+
+if __name__ == "__main__":
+    if sys.argv[1:] == ["--daemon"]:
+        runtime = RNS.Reticulum(configdir=str(Path.cwd()), loglevel=RNS.LOG_NONE)
+        print("ready" if runtime.is_shared_instance else "failed", flush=True)
+        sys.stdin.buffer.read()
+    elif len(sys.argv) == 3 and sys.argv[1] == "--attached":
+        options = f"shared_instance_type = tcp\nshared_instance_port = {int(sys.argv[2])}\n"
+        with patch.object(engine, "shared_options", return_value=options):
+            engine.main()
+    elif sys.argv[1:] == ["--client"] or (len(sys.argv) == 4 and sys.argv[1] == "--peer"):
+        # Isolated loopback peers only. Avoid the network's expensive first announce.
+        RNS.Transport.DESTINATION_COST = RNS.Transport.DESTINATION_VALUE = 2
+        if sys.argv[1:] == ["--client"]:
+            engine.main()
+        else:
+            peer = Peer(Path(sys.argv[2]), int(sys.argv[3]))
+            print(peer.local.hash.hex(), flush=True)
+            sys.stdin.buffer.read()
+    else:
+        unittest.main()

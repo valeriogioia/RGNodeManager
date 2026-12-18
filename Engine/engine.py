@@ -1,0 +1,395 @@
+"""Private JSON-lines bridge between RGNode Manager and Reticulum."""
+
+import base64
+import ipaddress
+import json
+import multiprocessing
+import os
+from pathlib import Path
+import re
+import sys
+import tempfile
+import threading
+import time
+import uuid
+from collections import deque
+from decimal import Decimal
+import LXMF
+import RNS
+from RNS.Interfaces.TCPInterface import TCPClientInterface
+from RNS.vendor.configobj import ConfigObj
+import protocol
+
+TYPE_FIELD = 0xFB
+DATA_FIELD = 0xFC
+CUSTOM_TYPE = b"rgfw"
+MAX_PAYLOAD = 275
+MAX_LINE = 65536
+REPLY_WINDOWS = (15, 30, 60)
+REBOOT_WINDOWS = (15, 30, 60, 90, 105)
+
+
+class EngineError(Exception):
+    """Report a safe error to the app without exposing internal diagnostics."""
+
+
+def tcp_interfaces(servers):
+    """Build TCP client sections after validating each config value."""
+    if not isinstance(servers, list) or not 1 <= len(servers) <= 64:
+        raise EngineError("Add at least one TCP server and at most 64.")
+    sections = []
+    for index, server in enumerate(servers, 1):
+        host = server["host"].strip()
+        port = server["port"]
+        if not re.fullmatch(r"[0-9]{1,5}", port) or not 1 <= int(port) <= 65535:
+            raise EngineError("Check the TCP server port.")
+        if ":" in host:
+            host = str(ipaddress.IPv6Address(host.removeprefix("[").removesuffix("]")))
+            if "%" in host:
+                raise EngineError("Scoped IPv6 addresses are unavailable.")
+        elif not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9.-]{0,252}", host):
+            raise EngineError("Check the TCP server address.")
+        sections.append(
+            f"[[TCP {index}]]\ntype = TCPClientInterface\nenabled = Yes\n"
+            f"target_host = {host}\ntarget_port = {int(port)}\n"
+        )
+    return "".join(sections)
+
+
+def usb_interface(link):
+    """Convert the UI radio units to RNode's hertz and integer parameters."""
+    port = link["usb"]
+    if not re.fullmatch(r"/dev/(?:cu|tty)\.[A-Za-z0-9_.-]+", port) or not Path(port).is_char_device():
+        raise EngineError("Connect the RNode and choose its serial port.")
+    frequency = link["usbFreq"].removesuffix(" MHz")
+    bandwidth = link["usbBW"].removesuffix(" kHz")
+    if not re.fullmatch(r"[0-9]{1,4}(?:\.[0-9]{1,6})?", frequency) or not re.fullmatch(
+        r"[0-9]{1,4}(?:\.[0-9]{1,3})?", bandwidth
+    ):
+        raise EngineError("Check the radio frequency and bandwidth.")
+    hz = int(Decimal(frequency) * 1_000_000)
+    bw = int(Decimal(bandwidth) * 1000)
+    sf = int(link["usbSF"].removeprefix("SF"))
+    cr = int(link["usbCR"].removeprefix("4/"))
+    power = int(link["usbPower"].removesuffix(" dBm"))
+    if not (137_000_000 <= hz <= 3_000_000_000 and 7800 <= bw <= 1_625_000
+            and 5 <= sf <= 12 and 5 <= cr <= 8 and 0 <= power <= 37):
+        raise EngineError("Check the RNode radio parameters.")
+    return (
+        "[[USB]]\ntype = RNodeInterface\nenabled = Yes\n"
+        f"port = {port}\nfrequency = {hz}\nbandwidth = {bw}\n"
+        f"spreadingfactor = {sf}\ncodingrate = {cr}\ntxpower = {power}\n"
+    )
+
+
+def shared_options():
+    """Match the local daemon without importing its interfaces or credentials."""
+    for directory in (Path("/etc/reticulum"), Path.home() / ".config/reticulum", Path.home() / ".reticulum"):
+        path = directory / "config"
+        if path.is_file():
+            settings = ConfigObj(str(path), interpolation=False).get("reticulum", {})
+            result = ""
+            for name in ("shared_instance_port", "shared_instance_type", "instance_name"):
+                if name in settings and re.fullmatch(r"[A-Za-z0-9_.-]{1,80}", settings[name]):
+                    result += f"{name} = {settings[name]}\n"
+            return result
+    return ""
+
+
+def connect(storage, link):
+    """Start the single RNS instance and verify the requested transport."""
+    mode = link["mode"]
+    config = "[reticulum]\nenable_transport = No\n"
+    shared = mode == "Local instance"
+    if shared:
+        config += "share_instance = Yes\n" + shared_options() + "[interfaces]\n"
+    else:
+        config += "share_instance = No\n[interfaces]\n"
+        if mode == "TCP servers":
+            config += tcp_interfaces(link["servers"])
+            # One unreachable host must not hold up the remaining interfaces.
+            TCPClientInterface.SYNCHRONOUS_START = False
+        elif mode == "LoRa USB":
+            config += usb_interface(link)
+        else:
+            raise EngineError("Choose a Reticulum connection.")
+    directory = storage / "reticulum"
+    directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile(mode="w", dir=directory, delete=False) as file:
+        file.write(config)
+    os.replace(file.name, directory / "config")
+    try:
+        runtime = RNS.Reticulum(
+            configdir=str(directory), loglevel=RNS.LOG_NONE, require_shared_instance=shared
+        )
+    except SystemError as error:
+        raise EngineError("Start a local Reticulum instance with sharing enabled.") from error
+    if shared:
+        if not runtime.is_connected_to_shared_instance:
+            raise EngineError("Could not attach to the local Reticulum instance.")
+    else:
+        deadline = time.monotonic() + 8
+        while not any(interface.online for interface in RNS.Transport.interfaces):
+            if time.monotonic() >= deadline:
+                if mode == "LoRa USB":
+                    raise EngineError("The RNode did not start. Check the serial port and radio settings.")
+                raise EngineError("Could not connect to any TCP server.")
+            time.sleep(0.1)
+    return runtime
+
+
+class Session:
+    """Manage one LXMF address with one active request at a time."""
+
+    def __init__(self, request):
+        """Keep the supplied delivery identity in memory only."""
+        key = base64.b64decode(request.pop("identity"), validate=True)
+        if len(key) != 64:
+            raise EngineError("Invalid Reticulum identity.")
+        self.identity = RNS.Identity.from_bytes(key)
+        if self.identity is None:
+            raise EngineError("Could not load the Reticulum identity.")
+        storage = Path(request["storage"])
+        if not storage.is_absolute() or storage.resolve() != Path.cwd() or Path.cwd() == Path("/"):
+            raise EngineError("Invalid app storage location.")
+        if any((storage / name).is_symlink() for name in ("reticulum", "lxmf")):
+            raise EngineError("Invalid app storage directory.")
+        self.runtime = connect(storage, request["link"])
+        self.router = LXMF.LXMRouter(identity=self.identity, storagepath=str(storage), autopeer=False)
+        self.local = self.router.register_delivery_identity(self.identity, display_name="RGNode Manager")
+        self.arrived = threading.Condition()
+        self.replies = deque(maxlen=32)
+        self.node = None
+        self.last_path = {}
+        self.last_announce = float("-inf")
+        self.router.register_delivery_callback(self.receive)
+
+    def receive(self, message):
+        """Admit only signed RGNode frames addressed to this session by the selected node."""
+        if message.signature_validated is not True or message.destination_hash != self.local.hash:
+            return
+        fields = message.fields
+        if not isinstance(fields, dict) or fields.get(TYPE_FIELD) != CUSTOM_TYPE:
+            return
+        data = fields.get(DATA_FIELD)
+        if not isinstance(data, bytes) or not 1 <= len(data) <= MAX_PAYLOAD:
+            return
+        with self.arrived:
+            if self.node is not None and message.source_hash == self.node.hash:
+                self.replies.append((time.monotonic(), data))
+                self.arrived.notify()
+
+    def announce(self):
+        """Announce our return address and wait for Reticulum's first proof of work."""
+        now = time.monotonic()
+        if now - self.last_announce >= 60:
+            self.router.announce(self.local.hash)
+            self.last_announce = now
+        if self.local.stamp is None:
+            self.progress(message="Preparing the first Reticulum announce. This can take several minutes.")
+            started = time.monotonic()
+            while self.local.stamp is None:
+                if self.cancelled.wait(0.25):
+                    raise InterruptedError
+                if time.monotonic() - started > 300:
+                    raise EngineError("Reticulum is still preparing the network stamp. Retry in a few minutes.")
+            self.last_announce = time.monotonic()
+
+    def request_path(self, address):
+        """Limit path requests on slow, shared radio links."""
+        now = time.monotonic()
+        if now - self.last_path.get(address, float("-inf")) >= 15:
+            RNS.Transport.request_path(address)
+            self.last_path[address] = now
+
+    def select(self, address, cancelled, progress):
+        """Wait for an authenticated announce and an active path to the exact address."""
+        if not re.fullmatch(r"[0-9a-fA-F]{32}", address):
+            raise EngineError("Enter the node's 32-digit hexadecimal LXMF address.")
+        key = bytes.fromhex(address)
+        if key == self.local.hash:
+            raise EngineError("Enter the node address instead of your own address.")
+        self.cancelled = cancelled
+        self.progress = progress
+        if cancelled.is_set():
+            raise InterruptedError
+        self.announce()
+        deadline = time.monotonic() + 120
+        progress(message="Looking for a Reticulum path to the node.")
+        while not cancelled.is_set():
+            identity = RNS.Identity.recall(key)
+            if identity is not None and RNS.Transport.has_path(key):
+                node = RNS.Destination(identity, RNS.Destination.OUT, RNS.Destination.SINGLE, "lxmf", "delivery")
+                if node.hash != key:
+                    raise EngineError("The node identity does not match the LXMF address.")
+                with self.arrived:
+                    self.node = node
+                    self.replies.clear()
+                return
+            if time.monotonic() >= deadline:
+                raise EngineError("No path to the node. Check its address and wait for an announce.")
+            self.request_path(key)
+            cancelled.wait(0.25)
+        raise InterruptedError
+
+    def transmit(self, data):
+        """Send exactly one opportunistic LXMF packet without an outbound retry queue."""
+        if not isinstance(data, bytes) or not 1 <= len(data) <= MAX_PAYLOAD:
+            raise EngineError("The request does not fit in one RGNode packet.")
+        message = LXMF.LXMessage(
+            self.node, self.local,
+            fields={TYPE_FIELD: CUSTOM_TYPE, DATA_FIELD: data},
+            desired_method=LXMF.LXMessage.OPPORTUNISTIC,
+        )
+        message.defer_stamp = False
+        message.pack()
+        if message.method != LXMF.LXMessage.OPPORTUNISTIC:
+            raise EngineError("The request does not fit in one LXMF packet.")
+        message.send()
+
+    def ask(self, data, expected, *, restarting=False, allow_cancel=False, accepts=None):
+        """Retry the same request and ticket until a fresh, matching reply arrives."""
+        started = time.monotonic()
+        windows = REBOOT_WINDOWS if restarting else REPLY_WINDOWS
+        if allow_cancel and self.cancelled.is_set():
+            windows = (15,)
+        for attempt, seconds in enumerate(windows):
+            if self.cancelled.is_set() and not allow_cancel:
+                raise InterruptedError
+            if attempt:
+                self.progress(message=f"Still waiting for the node. Retrying ({attempt + 1} of {len(windows)}).")
+                self.announce()
+                self.request_path(self.node.hash)
+            if self.cancelled.is_set() and not allow_cancel:
+                raise InterruptedError
+            self.transmit(data)
+            deadline = time.monotonic() + seconds
+            with self.arrived:
+                while time.monotonic() < deadline:
+                    if self.cancelled.is_set() and not allow_cancel:
+                        raise InterruptedError
+                    while self.replies:
+                        received, reply = self.replies.popleft()
+                        if received >= started and reply[0] == expected and (accepts is None or accepts(reply)):
+                            return reply
+                    self.arrived.wait(min(0.25, deadline - time.monotonic()))
+        raise TimeoutError
+
+
+def execute(session, request, cancelled, progress):
+    """Run one read or trial and convert failures into data-free IPC errors."""
+    try:
+        session.select(request["node"], cancelled, progress)
+        if request["op"] == "read":
+            progress(message="Waiting for signed settings from the node.")
+            values = protocol.read(request.get("keys"), session.ask, progress)
+        else:
+            values = protocol.apply(request["values"], session.ask, progress)
+        return {"event": "done", "values": values}
+    except (EngineError, protocol.ProtocolError) as error:
+        return {"event": "error", "message": str(error)}
+    except InterruptedError:
+        return {"event": "error", "message": "Request cancelled."}
+    except TimeoutError:
+        return {"event": "error", "message": "Timed out waiting for a signed response from the node."}
+    except Exception:
+        return {"event": "error", "message": "Request failed. Check your settings and connection."}
+
+
+class Bridge:
+    """Serialize IPC events while keeping cancellation available during radio waits."""
+
+    def __init__(self, output):
+        """Create an idle bridge without starting any network services."""
+        self.output = output
+        self.lock = threading.RLock()
+        self.session = None
+        self.active = None
+        self.worker = None
+        self.cancelled = threading.Event()
+
+    def emit(self, identifier, event, **fields):
+        """Write one complete UTF-8 reply to the app's private pipe."""
+        reply = json.dumps(dict(id=identifier, event=event, **fields)).encode() + b"\n"
+        with self.lock:
+            self.output.write(reply)
+            self.output.flush()
+
+    def operate(self, request):
+        """Finish a transaction before accepting another request."""
+        identifier = request["id"]
+        result = execute(
+            self.session, request, self.cancelled,
+            lambda **fields: self.emit(identifier, "progress", **fields),
+        )
+        with self.lock:
+            self.active = None
+            self.emit(identifier, **result)
+
+    def dispatch(self, request):
+        """Return false on shutdown or failed startup, as RNS is a process singleton."""
+        identifier = request["id"]
+        operation = request["op"]
+        if operation == "shutdown":
+            return False
+        if operation == "cancel":
+            if self.active == identifier:
+                self.cancelled.set()
+        elif self.active:
+            self.emit(identifier, "error", message="A request is already in progress.")
+        elif operation == "start" and self.session is None:
+            try:
+                self.session = Session(request)
+            except EngineError as error:
+                self.emit(identifier, "error", message=str(error))
+                return False
+            except Exception:
+                self.emit(identifier, "error", message="Could not start Reticulum. Check your connection settings.")
+                return False
+            self.emit(identifier, "done", address=self.session.local.hash.hex())
+        elif operation in ("read", "set") and self.session is not None:
+            self.active = identifier
+            self.cancelled.clear()
+            self.worker = threading.Thread(target=self.operate, args=(request,), daemon=True)
+            self.worker.start()
+        else:
+            self.emit(identifier, "error", message="Invalid request for this session.")
+        return True
+
+    def serve(self, stream):
+        """Bound each untrusted JSON line and stop on EOF, including app termination."""
+        try:
+            while line := stream.readline(MAX_LINE + 1):
+                if len(line) > MAX_LINE or not line.endswith(b"\n"):
+                    break
+                try:
+                    request = json.loads(line.decode("utf-8"))
+                    if not isinstance(request, dict) or not isinstance(request.get("op"), str):
+                        break
+                    if not isinstance(request.get("id"), str) or str(uuid.UUID(request["id"])) != request["id"].lower():
+                        break
+                except (ValueError, RecursionError):
+                    break
+                with self.lock:
+                    if not self.dispatch(request):
+                        return
+                del line, request
+        finally:
+            self.cancelled.set()
+            if self.worker:
+                self.worker.join(timeout=1.5)
+
+
+def main():
+    """Reserve stdout for IPC and keep all library logs off the pipe and disk."""
+    multiprocessing.freeze_support()
+    os.umask(0o077)
+    with os.fdopen(os.dup(sys.stdout.fileno()), "wb") as channel:
+        with open(os.devnull, "wb") as sink:
+            os.dup2(sink.fileno(), sys.stdout.fileno())
+            os.dup2(sink.fileno(), sys.stderr.fileno())
+        Bridge(channel).serve(sys.stdin.buffer)
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,457 @@
+import SwiftUI
+
+enum Page { case welcome, restore, connection, add, settings }
+enum Panel: String, Identifiable {
+    case identity, review, sending, success, failed, remove
+    var id: String { rawValue }
+}
+enum TestResult: Equatable {
+    case waiting, testing
+    case ready(Int)
+    case timeout
+    case failed(String)
+}
+enum ReadPhase { case idle, fetching, waiting, paused, partial, ready }
+
+@MainActor final class Manager: ObservableObject {
+    @Published var profile = Profile()
+    @Published var page = Page.welcome
+    @Published var panel: Panel?
+    @Published var section = Area.ip
+    @Published var connection = LinkConfig()
+    @Published var checks: [UUID: TestResult] = [:]
+    @Published var otherCheck = TestResult.waiting
+    @Published var newAddress = ""
+    @Published var restored = ""
+    @Published var filename = ""
+    @Published var issue = ""
+    @Published var changes = [String: String]()
+    @Published var phase = ReadPhase.idle
+    @Published var received = Set<String>()
+    @Published var unsupported = Set<String>()
+    @Published var progressStep = 0
+    @Published var connecting = false
+    @Published var cancelling = false
+    @Published var statusText = ""
+    @Published var notice = ""
+
+    private var noticeTask: Task<Void, Never>?
+    private var checkEpoch = UUID()
+    private var generation = UUID()
+    private var identity: UpdaterIdentity?
+    private var expectedAddress = ""
+    private let file: URL?
+    private let storeIdentity: (UpdaterIdentity) throws -> Void
+    private let engine: EngineClient
+    var imported: UpdaterIdentity?
+
+    static var location: URL {
+        URL.applicationSupportDirectory.appendingPathComponent("RGNode Manager", isDirectory: true)
+            .appendingPathComponent("profile.json")
+    }
+
+    /// Restore the same identity on every launch. Never generate a replacement silently.
+    init(
+        file: URL?, loadIdentity: () throws -> UpdaterIdentity? = Vault.load,
+        storeIdentity: @escaping (UpdaterIdentity) throws -> Void = Vault.insert, client: EngineClient? = nil
+    ) {
+        self.file = file
+        self.storeIdentity = storeIdentity
+        engine =
+            client
+            ?? EngineClient(
+                storage: (file ?? Self.location).deletingLastPathComponent()
+                    .appendingPathComponent("Network", isDirectory: true))
+        var profileFailed = false
+        if let file {
+            do {
+                profile = try Profile.load(file)
+                expectedAddress = profile.identity
+                profile.identity = ""
+            } catch { profileFailed = true }
+        }
+        do {
+            guard let key = try loadIdentity() else {
+                if !expectedAddress.isEmpty { throw VaultError.missing }
+                return
+            }
+            activate(key, persist: !profileFailed)
+            if profileFailed { issue = "Could not read the saved configuration. Set up your connection again." }
+        } catch { issue = error.localizedDescription }
+    }
+
+    var hasNode: Bool { profile.nodes.indices.contains(profile.current) }
+    var node: Device { hasNode ? profile.nodes[profile.current] : Device(id: "") }
+    var reading: Bool { phase == .fetching || phase == .waiting }
+    var editingLink: Bool { profile.configured && hasNode }
+    var canNavigate: Bool { identity != nil && panel == nil && !connecting && changes.isEmpty && !reading }
+    var modified: [Field] { fields.filter { changes[$0.id] != nil } }
+    var totalBytes: Int { modified.reduce(0) { $0 + $1.size(changes[$1.id] ?? "") } }
+    var readyToSend: Bool {
+        !changes.isEmpty && problem == nil && modified.count == changes.count
+            && modified.allSatisfy { received.contains($0.id) && !unsupported.contains($0.id) } && !reading
+            && !connecting && hasNode && panel != .sending
+    }
+    var problem: String? {
+        if totalBytes > 268 { return "Over 268 bytes. Send fewer changes at once." }
+        for f in modified where f.error(value(f.id)) != nil { return "Check \(f.label)." }
+        if changes["sleep"] != nil || changes["wake"] != nil {
+            guard received.isSuperset(of: ["sleep", "wake"]), let wake = Double(value("wake")),
+                let sleep = Double(value("sleep")), wake > sleep
+            else { return "Read both voltages. Wake voltage must exceed sleep voltage." }
+        }
+        for i in 0..<4 where changes["peer\(i)"] != nil || changes["host\(i)"] != nil {
+            if value("peer\(i)") == "Enabled" && value("host\(i)").isEmpty { return "Enter a host for backbone \(i)." }
+        }
+        return nil
+    }
+    var serialPorts: [String] {
+        let entries = (try? FileManager.default.contentsOfDirectory(atPath: "/dev")) ?? []
+        return entries.filter { $0.hasPrefix("cu.") }.sorted().map { "/dev/" + $0 }
+    }
+
+    /// Persist only the profile, separate from the login keychain.
+    private func save() {
+        guard let file, !profile.identity.isEmpty else { return }
+        do { try profile.persist(to: file) } catch {
+            issue = "Could not save your profile. Check Application Support permissions."
+        }
+    }
+
+    /// Show short-lived feedback, replacing any previous notification.
+    func message(_ text: String) {
+        noticeTask?.cancel()
+        notice = text
+        noticeTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(2.6))
+            if !Task.isCancelled { self?.notice = "" }
+        }
+    }
+
+    /// Keep a Keychain identity usable even if the cached profile was removed.
+    private func activate(_ key: UpdaterIdentity, persist: Bool = true) {
+        identity = key
+        if key.address != expectedAddress { profile = Profile() }
+        profile.identity = key.address
+        issue = ""
+        discardImport()
+        connection = profile.link
+        page = !profile.configured ? .connection : (hasNode ? .settings : .add)
+        if persist { save() }
+        if page == .settings { read() }
+    }
+
+    /// Install a new identity only if there is no previous updater to recover.
+    func createIdentity() {
+        guard identity == nil else { return }
+        do {
+            guard expectedAddress.isEmpty else { throw VaultError.missing }
+            let key = try UpdaterIdentity()
+            try storeIdentity(key)
+            activate(key)
+        } catch { issue = error.localizedDescription }
+    }
+
+    /// Commit the chosen backup after the user checks its public destination.
+    func restoreIdentity() {
+        guard let imported, identity == nil else { return }
+        guard expectedAddress.isEmpty || expectedAddress == imported.address else {
+            issue = "This backup does not match your saved updater address."
+            return
+        }
+        do {
+            try storeIdentity(imported)
+            activate(imported)
+        } catch { issue = error.localizedDescription }
+    }
+
+    /// Return the active key for explicit, encrypted export only.
+    func exportIdentity(password: String) throws -> Data {
+        guard let identity else { throw VaultError.missing }
+        return try Backup.seal(identity, password: password)
+    }
+
+    /// Drop backup material on cancellation or after saving to Keychain.
+    func discardImport() {
+        imported = nil
+        restored = ""
+        filename = ""
+    }
+
+    /// Copy only a public address to the general pasteboard.
+    func copy(_ text: String) {
+        guard validHash(text) else { return }
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(text, forType: .string)
+        message("Address copied")
+    }
+
+    /// Leave configuration without saving the draft connection.
+    func backFromSetup() {
+        guard canNavigate else { return }
+        checkEpoch = UUID()
+        if page == .connection && connection != profile.link { engine.shutdown() }
+        issue = ""
+        connection = profile.link
+        page = hasNode ? .settings : .welcome
+    }
+
+    /// Begin a fresh edit of the persisted network configuration.
+    func openConnection() {
+        guard canNavigate else { return }
+        checkEpoch = UUID()
+        issue = ""
+        checks = [:]
+        otherCheck = .waiting
+        connection = profile.link
+        page = .connection
+    }
+
+    /// Accept the configuration only after the actual Reticulum engine starts.
+    func saveLink() { connect(testOnly: false) }
+
+    /// Attach to a local daemon or initialize the selected physical RNode.
+    func testOther() { connect(testOnly: true) }
+
+    /// Test an isolated connection draft before making it the startup configuration.
+    private func connect(testOnly: Bool) {
+        guard canNavigate, let identity, connection.valid else { return }
+        let link = connection
+        connecting = true
+        statusText = "Starting Reticulum…"
+        issue = ""
+        if testOnly { otherCheck = .testing }
+        Task {
+            let start = DispatchTime.now()
+            defer {
+                connecting = false
+                if !reading { statusText = "" }
+            }
+            do {
+                if testOnly { engine.shutdown() }
+                try await engine.connect(identity: identity, link: link) { reply in
+                    self.statusText = reply.message ?? ""
+                }
+                guard link == connection else {
+                    engine.shutdown()
+                    otherCheck = .waiting
+                    return
+                }
+                if testOnly {
+                    engine.shutdown()
+                    otherCheck = .ready(
+                        max(1, Int((DispatchTime.now().uptimeNanoseconds - start.uptimeNanoseconds) / 1_000_000)))
+                    return
+                }
+                profile.link = link
+                profile.configured = true
+                connecting = false
+                page = hasNode ? .settings : .add
+                newAddress = ""
+                if hasNode { read() }
+                save()
+            } catch {
+                issue = error.localizedDescription
+                if testOnly { otherCheck = .failed("Failed") }
+            }
+        }
+    }
+
+    /// Ignore stale TCP results after a host, port or screen changes.
+    func test(_ server: Gateway) {
+        guard let probe = TCPProbe(server: server), checks[server.id] != .testing else { return }
+        checks[server.id] = .testing
+        let epoch = checkEpoch
+        Task {
+            let result = await probe.run()
+            guard checkEpoch == epoch, checks[server.id] == .testing, connection.servers.contains(server) else {
+                return
+            }
+            checks[server.id] = result
+        }
+    }
+
+    /// Open an empty destination form without changing the saved selection.
+    func beginAdd() {
+        guard canNavigate, profile.configured else { return }
+        issue = ""
+        newAddress = ""
+        page = .add
+    }
+
+    /// Store one copy of each LXMF destination and start reading it.
+    func add() {
+        let hash = newAddress.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard canNavigate, profile.configured, validHash(hash), hash != profile.identity else { return }
+        if let index = profile.nodes.firstIndex(where: { $0.id == hash }) {
+            select(index)
+            return
+        }
+        profile.nodes.append(Device(id: hash))
+        select(profile.nodes.count - 1)
+    }
+
+    /// Keep the address and cached fields tied to a single selection.
+    func select(_ index: Int) {
+        guard canNavigate, profile.nodes.indices.contains(index) else { return }
+        profile.current = index
+        section = .ip
+        page = .settings
+        read()
+        save()
+    }
+
+    /// Forget local metadata only. This never changes the node.
+    func removeNode() {
+        guard panel == .remove, hasNode, !reading, changes.isEmpty else { return }
+        panel = nil
+        profile.nodes.remove(at: profile.current)
+        profile.current = 0
+        received = []
+        unsupported = []
+        phase = .idle
+        if hasNode {
+            select(0)
+        } else {
+            beginAdd()
+            save()
+        }
+    }
+
+    /// Protected values are write-only. A saved marker is never a password.
+    func value(_ id: String) -> String {
+        if let draft = changes[id] { return draft }
+        if fields.contains(where: { $0.id == id && $0.secret }) { return "" }
+        return node.settings[id] ?? ""
+    }
+
+    /// Only a live, supported field can join a transaction.
+    func edit(_ id: String, _ value: String) {
+        guard received.contains(id), !unsupported.contains(id), panel != .sending,
+            let field = fields.first(where: { $0.id == id })
+        else { return }
+        let unchanged = field.secret ? value.isEmpty : value == node.settings[id]
+        changes[id] = unchanged ? nil : value
+    }
+
+    /// Cache bounded public values, replacing secret data with presence markers.
+    func merge(_ reply: EngineReply) {
+        guard hasNode else { return }
+        for field in fields {
+            let key = field.id
+            if reply.unsupported?.contains(key) == true {
+                unsupported.insert(key)
+                profile.nodes[profile.current].settings[key] = nil
+            } else if let value = reply.values?[key], value.utf8.count <= 256 {
+                profile.nodes[profile.current].settings[key] = field.secret && !value.isEmpty ? "set" : value
+                unsupported.remove(key)
+            } else {
+                continue
+            }
+            received.insert(key)
+        }
+    }
+
+    /// Prioritize the selected section and request only unanswered keys on resume.
+    func read(resume: Bool = false) {
+        guard let identity, hasNode, !reading, panel != .sending, !connecting, resume || changes.isEmpty else { return }
+        if !resume {
+            received = []
+            unsupported = []
+        }
+        let first = blocks.filter { $0.area == section || (section == .ip && $0.area == .name) }.flatMap(\.fields).map(
+            \.id)
+        let order = first + fields.map(\.id).filter { !first.contains($0) }
+        let missing = order.filter { !received.contains($0) }
+        guard !missing.isEmpty else {
+            phase = .ready
+            return
+        }
+        phase = .fetching
+        issue = ""
+        statusText = "Connecting to Reticulum…"
+        generation = UUID()
+        let token = generation
+        let command = EngineCommand(op: "read", node: node.id, keys: missing)
+        let update: EngineClient.Update = { [weak self] reply in
+            guard let self, self.generation == token else { return }
+            if let message = reply.message { self.statusText = message }
+            self.merge(reply)
+            self.phase = .waiting
+        }
+        Task {
+            guard token == generation else { return }
+            do {
+                try await engine.connect(identity: identity, link: profile.link, update: update)
+                guard token == generation else { return }
+                let reply = try await engine.request(command, seconds: 900, update: update)
+                guard token == generation else { return }
+                merge(reply)
+                phase = received.count == fields.count ? .ready : .partial
+                if phase == .ready { profile.nodes[profile.current].lastRead = Date() }
+            } catch {
+                guard token == generation else { return }
+                issue = error.localizedDescription
+                phase = .partial
+            }
+            statusText = ""
+            save()
+        }
+    }
+
+    /// Invalidate in-flight replies before making the UI available again.
+    func stopRead() {
+        guard reading else { return }
+        generation = UUID()
+        engine.shutdown()
+        phase = .paused
+        statusText = ""
+        save()
+    }
+
+    /// Start exactly one bounded transaction. Completion requires an authenticated confirmation.
+    func send() {
+        guard let identity, readyToSend, panel == .review else { return }
+        progressStep = 0
+        issue = ""
+        statusText = "Checking node status…"
+        panel = .sending
+        cancelling = false
+        let command = EngineCommand(op: "set", node: node.id, values: changes)
+        let update: EngineClient.Update = { [weak self] reply in
+            if let message = reply.message { self?.statusText = message }
+            if let step = reply.step { self?.progressStep = step }
+        }
+        Task {
+            defer {
+                cancelling = false
+                statusText = ""
+            }
+            do {
+                try await engine.connect(identity: identity, link: profile.link, update: update)
+                guard !cancelling else { throw EngineFailure.rejected("Cancelled before transmission.") }
+                let reply = try await engine.request(command, seconds: 1200, update: update)
+                merge(reply)
+                changes.removeAll()
+                panel = .success
+                save()
+            } catch {
+                issue = error.localizedDescription
+                panel = .failed
+            }
+        }
+    }
+
+    /// Give the protocol a chance to cancel a trial while the helper remains alive.
+    func cancelTrial() {
+        guard panel == .sending, !cancelling, progressStep < 3 else { return }
+        cancelling = true
+        engine.cancel()
+    }
+
+    /// Release resources after the quit decision is final.
+    func close() {
+        generation = UUID()
+        engine.shutdown()
+    }
+}
