@@ -1,30 +1,44 @@
 # RGNode Manager
 
-A native macOS app for controlling an [RGNode](https://github.com/lucamartinetti/RGNode) radio node over Reticulum and LXMF. Read settings, review changes and confirm a trial remotely after a one-time authorization on the board.
+RGNode Manager lets you read and change your radio node’s settings from a Mac. You can adjust LoRa transmit power, update Wi-Fi details or set battery thresholds. Once you authorize the app on the board, you can make these changes remotely without pressing the board’s setup button again.
 
-![Node settings with synthetic example values](design/Settings.png)
+**You need a radio node running the [RGNode firmware](https://github.com/lucamartinetti/RGNode).** Install the firmware on a compatible board before using this app.
 
-## Requirements
+![LoRa radio settings with changes to spreading factor and transmit power ready for review](docs/screenshots/LoRa.png)
 
-- A Mac with Apple Silicon running macOS 14 Sonoma or later. The packaged app includes SwiftUI views and a private Reticulum and LXMF runtime. No separate Python or Reticulum installation is required.
-- A compatible RGNode with the LXMF updater and settings commands. The [upstream changelog](https://github.com/lucamartinetti/RGNode/blob/main/CHANGELOG.md) introduces these commands in 2.0.3 for Heltec V4 and V4 R8. Some fields require newer firmware.
-- A route to the node. Choose TCP servers, an existing local Reticulum instance or a USB RNode configured for the radio network.
+## What you need
+
+- **A compatible node.** [RGNode 2.0.3](https://github.com/lucamartinetti/RGNode/blob/main/CHANGELOG.md) introduced remote settings on the Heltec V4 and V4 R8. Some settings require newer firmware. You’ll need access to the board’s setup page once to authorize the app.
+- **A Mac with Apple Silicon** running macOS 14 Sonoma or later. The packaged app includes everything it needs to connect. You don’t need to install Python or Reticulum separately.
+- **A way to reach the node over Reticulum.** Connect through one or more TCP servers, an existing local Reticulum instance or a USB RNode. The app sends requests and receives replies as LXMF messages.
+
+## Screenshots
+
+These screenshots use example addresses and settings. Select an image to see it at full size.
+
+| Create or restore your identity | Connect to Reticulum |
+| --- | --- |
+| [![Identity setup with options to create an identity or restore a backup](design/Identity.png)](design/Identity.png) | [![Reticulum connection with individual TCP server tests and a Test all button](design/Connection.png)](design/Connection.png) |
+| **Add a node** | **Read its settings** |
+| [![Add node screen showing the updater address and the field for the node address](docs/screenshots/Add.png)](docs/screenshots/Add.png) | [![Node name, Ethernet and Wi-Fi settings with the section list in the sidebar](design/Settings.png)](design/Settings.png) |
 
 ## First connection
 
-1. Open **RGNode Manager**. Create a local identity or restore an encrypted Manager backup or a raw 64-byte Reticulum private identity. Verify the updater LXMF address when restoring. The app reuses the saved identity at launch.
-2. In **Reticulum Connection**, choose a connection. With TCP you can add multiple servers and test them individually or all at once. A successful TCP handshake tells you that the server accepts connections. A signed settings reply verifies the path to your node.
-3. Choose **Local identity → Back up identity** and save an encrypted backup. Keep its passphrase separately. Copy your public **updater LXMF address**.
-4. In the board's setup portal, enable **Firmware updates (LXMF)**. Put the updater address in an available updater slot and configure a trusted **release public key** as described in the [RGNode setup instructions](https://github.com/lucamartinetti/RGNode/blob/main/FIRMWARE_UPDATE.md). Keep existing trusted entries. Never enter a private key in the portal. Save and let the board return to normal operation.
-5. In **Add node**, paste the node's **Telemetry Address**, a 32-digit hexadecimal LXMF destination. Select **Read via LXMF**. You can save several nodes and switch between them from the sidebar.
+1. **Set up your identity.** Open RGNode Manager and create a local identity or restore one from an encrypted Manager backup or a raw 64-byte Reticulum private identity file. When restoring, check the displayed address. The app reuses this identity every time it opens.
+2. **Connect to Reticulum.** In **Reticulum Connection**, choose a connection method. If you use TCP, test the servers individually or all at once. A successful test means the server accepts connections. A signed reply from your node confirms that you can reach it.
+3. **Back up your identity.** Choose **Local identity → Back up identity** and save the encrypted backup. Keep its passphrase separately. Copy the app’s public **updater LXMF address**.
+4. **Authorize the app on the board.** In RGNode Setup, enable **Firmware updates (LXMF)**. Paste the app’s address into an available updater slot and configure a trusted **release public key** as described in the [RGNode setup instructions](https://github.com/lucamartinetti/RGNode/blob/main/FIRMWARE_UPDATE.md). Keep existing trusted entries. Never enter a private key in the portal. Copy the node’s **Telemetry Address**, save the settings and let the board return to normal operation.
+5. **Add the node on your Mac.** In **Add node**, paste the node’s **Telemetry Address** into **Node LXMF address**. Select **Read via LXMF**. You can save several nodes and switch between them from the sidebar.
 
 ## Reading and changing settings
 
-The first announce can take several minutes. The app requests the visible section first and displays each response as it arrives. Cached fields stay read-only until checked. **Stop** pauses a read and **Retry missing** requests only the remaining fields. Unsupported fields are marked unavailable.
+The first connection can take several minutes. The app requests the visible section first and displays each response as it arrives. Cached fields stay read-only until checked. **Stop** pauses a read and **Retry missing** requests only the remaining fields. Unsupported fields are marked unavailable.
 
-**Review changes** shows the exact draft and its encoded size. A settings transaction holds up to 268 bytes of changes. Protected values are reported only as present or absent. Leave the field blank to keep a saved value or select **Clear saved value** explicitly.
+**Review changes** shows the old and new values before you send them. The node only reports whether a password is set. Leave the field blank to keep it or select **Clear saved value** to remove it. Each message can carry up to 268 bytes of changes.
 
-**Send via LXMF** starts a trial. Keep the app open while the board restarts. The app reads back the changes and confirms a matching trial. Changes that interrupt connectivity can prevent confirmation. The board normally restores unconfirmed settings after 60 minutes. If confirmation times out, read again to check the result. Firmware update authorization and release keys can only be changed on the board.
+![Review changes showing the spreading factor changing from SF8 to SF9 and transmit power from 12 to 14 dBm](docs/screenshots/Review.png)
+
+**Send via LXMF** starts a trial. Keep the app open while the board restarts. The app reads back the changes and confirms them if they match. If a change cuts the connection, the board normally restores the previous settings after 60 minutes. If confirmation times out, read again to check the result. Firmware update authorization and release keys can only be changed on the board.
 
 ## Privacy and status
 
