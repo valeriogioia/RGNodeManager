@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.4.0 - 2026-12-21
+
 ### Settings for all nodes
 
 Open the gear or press **⌘,** for **General**, **Local identity** (⌘I) and **Connection** (⌥⌘,). The main toolbar keeps **Nodes** and the gear. After first setup, you can test connection changes in Settings without leaving the selected node. Switching tabs preserves your draft, and Manager asks before discarding unsaved changes.
