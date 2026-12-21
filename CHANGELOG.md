@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.3.0 - 2026-12-21
+
 ### Firmware updates for Heltec V4 and V4 R8
 
 Choose **Firmware update…** on a saved node to compare the installed image with the latest stable RGNode release. On a direct TCP connection, Manager can sign and send a firmware difference over LXMF, resume an interrupted transfer and verify the restarted node. The board rolls back an unconfirmed trial after 15 minutes. This feature has been tested with a simulated board.
