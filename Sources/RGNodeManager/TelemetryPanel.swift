@@ -3,6 +3,7 @@ import SwiftUI
 private enum TelemetryTab: String, CaseIterable {
     case overview = "Overview"
     case traffic = "Radio & traffic"
+    case network = "Network"
     case history = "History"
     case setup = "Setup"
 }
@@ -12,6 +13,7 @@ struct TelemetryPanel: View {
     @EnvironmentObject var m: Manager
     @Environment(\.managerSize) var size
     @State private var tab = TelemetryTab.overview
+    @State private var historyCounter: TelemetryCounter?
 
     private var samples: [TelemetrySample] { m.telemetryLog.address == m.node.id ? m.telemetryLog.samples : [] }
     private var last: TelemetrySample? { samples.last { $0.failure == nil } }
@@ -68,6 +70,7 @@ struct TelemetryPanel: View {
         HStack(spacing: 2) {
             ForEach(TelemetryTab.allCases, id: \.self) { item in
                 Button {
+                    historyCounter = nil
                     tab = item
                 } label: {
                     Text(item.rawValue)
@@ -157,6 +160,12 @@ struct TelemetryPanel: View {
         return seconds >= 3600 ? "Every \(seconds / 3600) hours" : "Every \(seconds / 60) min"
     }
 
+    /// Open the cumulative history of the selected counter for this node.
+    private func showCounter(_ counter: TelemetryCounter) {
+        historyCounter = counter
+        tab = .history
+    }
+
     @ViewBuilder private var content: some View {
         if needsSetup && tab != .setup && last != nil {
             Note("Access is disabled for this Mac. Showing saved readings.", "lock", .amber)
@@ -164,7 +173,7 @@ struct TelemetryPanel: View {
         if tab == .setup {
             TelemetrySetup()
         } else if tab == .history {
-            TelemetryHistory(samples: samples)
+            TelemetryHistory(samples: samples, counter: historyCounter)
         } else if last == nil {
             if needsSetup {
                 Note("Enable telemetry and allow this Mac to request readings from the node.", "lock")
@@ -180,9 +189,12 @@ struct TelemetryPanel: View {
                 }.telemetryInset()
             }
         } else if tab == .overview {
-            TelemetryOverview(samples: samples, airtimeLimit: airtimeLimit) { tab = .history }
+            TelemetryOverview(
+                samples: samples, airtimeLimit: airtimeLimit, showHistory: { tab = .history }, showCounter: showCounter)
+        } else if tab == .network {
+            TelemetryNetwork(samples: samples, showHistory: showCounter)
         } else {
-            TelemetryTraffic(samples: samples, airtimeLimit: airtimeLimit)
+            TelemetryTraffic(samples: samples, airtimeLimit: airtimeLimit, showHistory: showCounter)
         }
     }
 }

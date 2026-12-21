@@ -32,12 +32,21 @@ struct TelemetrySample: Codable, Equatable, Identifiable, Sendable {
             return values.isEmpty && duration == nil && batteryPercent == nil
                 && ["Timed out", "No reply", "Failed"].contains(failure)
         }
-        guard !values.isEmpty, values.count <= 49,
+        guard !values.isEmpty, values.count <= 71,
               let duration, (0...600).contains(duration),
               batteryPercent.map({ (0...100).contains($0) }) ?? true else { return false }
         return values.allSatisfy { name, value in
-            guard let index = Int(name), (1...49).contains(index), String(index) == name else { return false }
-            return (-2_147_483_648...Int64(UInt32.max)).contains(value)
+            guard let index = Int(name), (1...71).contains(index), String(index) == name else { return false }
+            switch index {
+            case 1...49: return (Int64(Int32.min)...Int64(UInt32.max)).contains(value)
+            case 50: return UInt8(exactly: value) != nil
+            case 52: return (1...4).contains(value)
+            case 53: return UInt16(exactly: value) != nil
+            case 56: return (0...512).contains(value)
+            case 57: return (1...512).contains(value)
+            case 58: return (0...16).contains(value)
+            default: return UInt32(exactly: value) != nil
+            }
         }
     }
 }

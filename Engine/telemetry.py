@@ -8,9 +8,25 @@ REQUEST = 0x01
 BATTERY = 0x04
 CUSTOM = 0xFF
 MAX_PAYLOAD = 284  # Bytes left for the sensor data after the LXMF envelope.
-METRICS = range(1, 50)  # Metrics.h in RGNode v2.0.7, including legacy version 42.
 INTERVAL = 60
 TIMEOUT = 120
+
+# Preserve the legacy signed values, including the old firmware version at 42.
+# The newer fields follow Metrics.h, TelemetryResponder.h and FwReceiver.h.
+UINT32 = range(1 << 32)
+METRICS = {
+    **dict.fromkeys(range(1, 50), range(-(1 << 63), 1 << 63)),
+    50: range(256),       # Route hops
+    51: UINT32,           # Next-hop prefix, zero for a direct neighbour
+    52: range(1, 5),      # LoRa, WAN, LAN, Bluetooth. Unknown sides are omitted.
+    53: range(1 << 16),   # Announce age in minutes, saturated at 65535
+    54: UINT32,           # Unacknowledged replies
+    55: UINT32,           # Route doubts
+    56: range(513),       # Stored firmware blocks
+    57: range(1, 513),    # Total firmware blocks
+    58: range(17),        # Pieces stored for the current block
+    **dict.fromkeys(range(59, 72), UINT32),  # Network and radio counters
+}
 
 
 def request_fields(timestamp):
@@ -44,9 +60,10 @@ def decode(data):
         values = pair[0]
     if not values:
         return None
+    # Counter groups may alternate. Keep only the fields present in this reply.
     metrics = {
         str(number): value for number, value in values.items()
-        if type(number) is int and number in METRICS and type(value) is int and -(1 << 63) <= value < (1 << 63)
+        if type(number) is int and type(value) is int and value in METRICS.get(number, ())
     }
     if not metrics:
         return None
