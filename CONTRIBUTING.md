@@ -24,6 +24,8 @@ For example, use the existing `Entry(options:)` variant for a local list of choi
 
 ## Pull requests
 
+Every change reaches `main` through a pull request. The branch is protected and rejects direct pushes, force pushes and deletion. Work on a branch in your fork, or in the repository if you have write access, and open the pull request against `main`. No approving review is required, and the maintainer merges.
+
 Use short English commit messages such as `fix (settings read): Retry only missing fields`. Explain behavioral changes and tests in the pull request. The [pull request template](.github/pull_request_template.md) includes the design checks.
 
 ## Releases

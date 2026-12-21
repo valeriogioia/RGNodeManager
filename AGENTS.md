@@ -22,8 +22,10 @@ Human contributors: see [CONTRIBUTING.md](CONTRIBUTING.md) for the contributor-f
 - Before starting any task, git pull
 - At the end of every task, create a commit before considering the work complete.
 - Always write commit messages in English.
+- The `main` branch is protected. It accepts changes only through a pull request and rejects direct pushes, force pushes and deletion. Work on a separate branch and never commit to `main` directly.
 - Before creating a commit or running `git push`, ask the user for explicit confirmation.
-- After creating the commit and receiving confirmation, run `git push`.
+- After creating the commit and receiving confirmation, run `git push` for the working branch and open a pull request against `main`, or update the existing one.
+- Merge a pull request only when the maintainer asks.
 - Commits must follow this structure:
 
   ```text
