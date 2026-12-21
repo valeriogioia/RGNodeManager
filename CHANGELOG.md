@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.5.0 - 2026-12-21
+
 ### Telemetry
 
 See the reply route and firmware transfer progress in **Overview**. The new **Network** tab tracks announcements, routing and relayed packets. **Radio & traffic** charts CRC errors and waits for a busy channel. **History** compares counters over the last hour, the last day and since restart. CSV export includes all 22 additional metrics when the node reports them. Existing readings stay available.
