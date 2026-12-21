@@ -59,7 +59,7 @@ extension UpdateInstaller {
     private func checkInfo(_ app: URL, tag: String) throws {
         let data = try read(app.appending(path: "Contents/Info.plist"), limit: 65_536)
         guard let info = try PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any],
-              info["CFBundleIdentifier"] as? String == "org.rgnode.manager",
+              info["CFBundleIdentifier"] as? String == "org.gioia.rgnodemanager",
               info["CFBundlePackageType"] as? String == "APPL",
               info["CFBundleExecutable"] as? String == "RGNodeManager",
               info["CFBundleShortVersionString"] as? String == String(tag.dropFirst()),

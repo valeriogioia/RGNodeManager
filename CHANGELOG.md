@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### New app identifier
+
+The app now uses the bundle identifier `org.gioia.rgnodemanager`. Your identity, signing key, saved nodes and history stay in place. macOS treats this build as a new app, so it may ask again for local network access and for permission to read the saved Keychain items. Version 0.4.0 cannot install this change in the app. Download the ZIP and replace the app manually.
+
 ## 0.4.0 - 2026-12-21
 
 ### Settings for all nodes

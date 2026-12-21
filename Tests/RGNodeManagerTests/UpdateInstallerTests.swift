@@ -44,7 +44,7 @@ struct UpdateInstallerTests {
         }
         try tool("codesign", ["--force", "--sign", "-", radio.path])
         let info = [
-            "CFBundleIdentifier": "org.rgnode.manager", "CFBundleExecutable": "RGNodeManager",
+            "CFBundleIdentifier": "org.gioia.rgnodemanager", "CFBundleExecutable": "RGNodeManager",
             "CFBundlePackageType": "APPL", "CFBundleVersion": "1", "CFBundleShortVersionString": version,
             "RGNodeUpdatePublicKey": pin, "LSMinimumSystemVersion": "14.0",
         ]
