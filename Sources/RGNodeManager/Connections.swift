@@ -95,8 +95,9 @@ struct Connections: View {
             }
             Line()
             HStack {
-                Action(m.editingLink ? "Cancel" : "Back", "arrow.left", .muted) { m.backFromSetup() }
-                    .keyboardShortcut(.cancelAction)
+                Action(m.editingLink ? "Back to node" : "Back", "arrow.left", m.editingLink ? .link : .muted) {
+                    m.backFromSetup()
+                }.keyboardShortcut(.cancelAction)
                 Spacer()
                 if m.connecting && m.otherCheck != .testing {
                     ProgressView().controlSize(.small)

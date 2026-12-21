@@ -7,13 +7,8 @@ struct NodeSidebar: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             Menu {
-                ForEach(Array(m.profile.nodes.enumerated()), id: \.element.id) { index, node in
-                    Button("\(node.name) · \(node.id.prefix(8))") {
-                        if index != m.profile.current { m.select(index) }
-                    }
-                }
+                SavedNodeMenuItems()
                 Divider()
-                Button("Add node…") { m.beginAdd() }
                 Button("Remove this node…", role: .destructive) { m.panel = .remove }
             } label: {
                 HStack(spacing: 10) {
@@ -28,8 +23,9 @@ struct NodeSidebar: View {
             .disabled(!m.canNavigate).help(
                 m.canNavigate
                     ? "Manage saved nodes" : "Finish reading and review or discard pending changes to switch nodes.")
-            Text(m.node.id.abbreviated).font(.system(size: 13, design: .monospaced)).foregroundStyle(Color.pale)
-                .padding(.leading, 32).padding(.top, 5).padding(.bottom, 19)
+            AddressRow(address: m.node.id, compact: true)
+                .padding(.leading, 32).padding(.bottom, 11)
+                .help("Copy the node address to compare it with the Telemetry Address in RGNode Setup.")
             ScrollView {
                 VStack(spacing: 2) {
                     ForEach(Area.allCases) { area in
@@ -79,7 +75,7 @@ struct EditorField: View {
         let error = changed ? field.error(m.value(field.id)) : nil
         VStack(alignment: .leading, spacing: 6) {
             HStack {
-                Caption(field.label)
+                Caption(field.id == "name" ? "Name on board" : field.label)
                 Spacer(minLength: 0)
                 if !available && cached && !unsupported {
                     Text("Cached").font(.caption).foregroundStyle(Color.amber)
@@ -157,6 +153,10 @@ struct ReadHeader: View {
                 if m.reading {
                     Action("Stop", "stop", .outline, 36) { m.stopRead() }
                 } else if incomplete && missing > 0 {
+                    if m.node.canCorrectAddress {
+                        Action("Check address…", "pencil", .link, 36) { m.editSavedNode() }
+                            .disabled(!m.canNavigate)
+                    }
                     Action("Retry \(missing) missing", "arrow.clockwise", .outline, 36) { m.read(resume: true) }
                         .disabled(m.connecting)
                 } else {
@@ -287,6 +287,7 @@ struct PanelView: View {
         VStack(alignment: .leading, spacing: 18) {
             switch m.panel {
             case .identity: identity
+            case .editNode: EditSavedNode()
             case .review: review
             case .sending: sending
             case .success:

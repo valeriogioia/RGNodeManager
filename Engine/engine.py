@@ -25,6 +25,7 @@ DATA_FIELD = 0xFC
 CUSTOM_TYPE = b"rgfw"
 MAX_PAYLOAD = 275
 MAX_LINE = 65536
+PATH_TIMEOUT = 120
 REPLY_WINDOWS = (15, 30, 60)
 REBOOT_WINDOWS = (15, 30, 60, 90, 105)
 
@@ -154,6 +155,7 @@ class Session:
             raise EngineError("Invalid app storage location.")
         if any((storage / name).is_symlink() for name in ("reticulum", "lxmf")):
             raise EngineError("Invalid app storage directory.")
+        self.tcp = request["link"]["mode"] == "TCP servers"
         self.runtime = connect(storage, request["link"])
         self.router = LXMF.LXMRouter(identity=self.identity, storagepath=str(storage), autopeer=False)
         self.local = self.router.register_delivery_identity(self.identity, display_name="RGNode Manager")
@@ -186,7 +188,7 @@ class Session:
             self.router.announce(self.local.hash)
             self.last_announce = now
         if self.local.stamp is None:
-            self.progress(message="Preparing the first Reticulum announce. This can take several minutes.")
+            self.progress(message="Preparing this Mac’s first announce. This can take several minutes.")
             started = time.monotonic()
             while self.local.stamp is None:
                 if self.cancelled.wait(0.25):
@@ -214,8 +216,9 @@ class Session:
         if cancelled.is_set():
             raise InterruptedError
         self.announce()
-        deadline = time.monotonic() + 120
-        progress(message="Looking for a Reticulum path to the node.")
+        # A newly enabled RGNode may need minutes to prepare its own first announce.
+        started = time.monotonic()
+        next_status = started
         while not cancelled.is_set():
             identity = RNS.Identity.recall(key)
             if identity is not None and RNS.Transport.has_path(key):
@@ -226,8 +229,27 @@ class Session:
                     self.node = node
                     self.replies.clear()
                 return
-            if time.monotonic() >= deadline:
-                raise EngineError("No path to the node. Check its address and wait for an announce.")
+            now = time.monotonic()
+            if now >= next_status or now - started >= PATH_TIMEOUT:
+                offline = self.tcp and not any(
+                    isinstance(interface, TCPClientInterface) and interface.online
+                    for interface in RNS.Transport.interfaces
+                )
+                if offline:
+                    state = "TCP disconnected. Waiting to reconnect"
+                    failure = "TCP disconnected. Check the server and port in Connection, then retry."
+                elif identity is None:
+                    state = "Waiting for LXMF announce"
+                    failure = ("No announce received. Check Telemetry Address (LXMF) in RGNode Setup. "
+                               "A new board may need several minutes for its first announce.")
+                else:
+                    state = "Node identity known. Waiting for a route"
+                    failure = "Node identity known, but no current route. Check the node’s connection and retry."
+                if now - started >= PATH_TIMEOUT:
+                    raise EngineError(failure)
+                prefix = "TCP connected · " if self.tcp and not offline else ""
+                progress(message=f"{prefix}{state} · {int(now - started)} / {PATH_TIMEOUT} s")
+                next_status = now + 5
             self.request_path(key)
             cancelled.wait(0.25)
         raise InterruptedError

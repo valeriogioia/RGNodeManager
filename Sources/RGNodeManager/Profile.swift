@@ -62,12 +62,32 @@ struct LinkConfig: Codable, Equatable, Sendable {
     }
 }
 
-/// Keep only the public address and previously read values, never an editor draft.
+/// Keep local display preferences separate from the settings exchanged with the board.
+struct NodeDraft {
+    var address = ""
+    var friendlyName = ""
+
+    var destination: String { address.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
+    var alias: String? {
+        let value = friendlyName.trimmingCharacters(in: .whitespacesAndNewlines)
+        return value.isEmpty ? nil : value
+    }
+
+    /// Check the Telemetry Address format before using it as an LXMF destination.
+    func isValid(updater: String) -> Bool {
+        validHash(destination) && destination != updater
+    }
+}
+
+/// Keep each public address, local name and previously read settings together.
 struct Device: Codable, Identifiable {
     var id: String
     var settings = [String: String]()
     var lastRead: Date?
+    var friendlyName: String?
+    var canCorrectAddress: Bool { settings.isEmpty && lastRead == nil }
     var name: String {
+        if let friendlyName, !friendlyName.isEmpty { return friendlyName }
         if let name = settings["name"], !name.isEmpty { return name }
         return "Node " + id.prefix(6)
     }

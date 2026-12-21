@@ -48,6 +48,20 @@ struct Shell: View {
             }
         }
         .animation(reduce ? nil : .easeInOut(duration: 0.16), value: m.notice)
+        .confirmationDialog(
+            "Discard unsaved connection changes?",
+            isPresented: Binding(
+                get: { m.pendingDestination != nil },
+                set: { if !$0 { m.pendingDestination = nil } }),
+            titleVisibility: .visible, presenting: m.pendingDestination
+        ) { destination in
+            Button("Discard Changes", role: .destructive) {
+                m.openNode(destination, discardDraft: true)
+            }
+            Button("Keep Editing", role: .cancel) {}
+        } message: { _ in
+            Text("The node will use your last saved Reticulum connection.")
+        }
         .sheet(
             isPresented: Binding(
                 get: { m.panel != nil },
@@ -74,6 +88,21 @@ struct Header: View {
                 .font(.system(size: 23)).tracking(-0.45)
             Spacer()
             if !m.profile.identity.isEmpty {
+                if m.hasNode {
+                    Menu {
+                        SavedNodeMenuItems()
+                    } label: {
+                        HStack(spacing: 7) {
+                            Image(systemName: "list.bullet")
+                            Text("Nodes")
+                            Image(systemName: "chevron.down").font(.caption)
+                        }
+                    }
+                    .menuStyle(.button).menuIndicator(.hidden)
+                    .buttonStyle(TapStyle(kind: .link, height: 32))
+                    .disabled(!m.canNavigate)
+                    .help("Open a saved node")
+                }
                 if m.page == .settings {
                     Action("Connection", "network", .link, 32) { m.openConnection() }
                         .disabled(!m.canNavigate)
@@ -192,15 +221,18 @@ struct SetupSidebar: View {
             SideRow(title: "Connection", icon: "network", active: m.page == .connection, done: m.page == .add) {
                 if m.page != .connection { m.openConnection() }
             }
-            if !m.editingLink || m.page == .add {
-                SideRow(title: "Add node", icon: "plus.circle", active: m.page == .add) {
-                    if m.page == .connection { m.saveLink() }
+            SideRow(title: "Add node", icon: "plus.circle", active: m.page == .add) {
+                if m.page == .connection {
+                    if m.editingLink { m.openNode(.add) } else { m.saveLink() }
                 }
-                .disabled(m.page == .connection && !m.connection.valid)
-                .opacity(m.page == .add || m.connection.valid ? 1 : 0.85)
-                .help(m.page == .add ? "Enter the node address." : "Save the connection and continue.")
             }
-            Spacer()
+            .disabled(m.page == .connection && !m.editingLink && !m.connection.valid)
+            .help(m.editingLink || m.page == .add ? "Enter the Telemetry Address (LXMF)." : "Save the connection and continue.")
+            if m.hasNode {
+                SavedNodeList()
+            } else {
+                Spacer()
+            }
         }
         .disabled(m.connecting || m.otherCheck == .testing)
         .padding(.vertical, 27).padding(.horizontal, 14)
@@ -210,17 +242,16 @@ struct SetupSidebar: View {
 
 struct AddNode: View {
     @EnvironmentObject var m: Manager
-    private var address: String { m.newAddress.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
-    private var valid: Bool { validHash(address) && address != m.profile.identity }
-    private var existing: Bool { m.profile.nodes.contains { $0.id == address } }
+    private var valid: Bool { m.nodeDraft.isValid(updater: m.profile.identity) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             Heading("Add node").padding(.bottom, 8)
-            Text("Use the Telemetry Address shown in RGNode Setup.").foregroundStyle(Color.pale)
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
-                    Band("Your updater address", "key")
+                    NodeDetailsFields()
+                    Band("Board authorization", "key").padding(.top, 10)
+                    Caption("Updater 1 · LXMF address")
                     HStack {
                         AddressRow(address: m.profile.identity)
                         Spacer()
@@ -237,29 +268,7 @@ struct AddNode: View {
                         Action("Set up a release key…", "key", .link, 30) { m.panel = .identity }
                     }
                     Note("In Firmware updates (LXMF), enable updates and set Updater 1 and a trusted Release key. Keep any existing trusted entries.")
-                    Band("Node details", "antenna.radiowaves.left.and.right").padding(.top, 14)
-                    Caption("Node LXMF address")
-                    HStack {
-                        Entry(
-                            title: "Node LXMF address", text: $m.newAddress, hint: "32 hexadecimal characters",
-                            mono: true, invalid: !address.isEmpty && !valid)
-                        IconTap(symbol: "doc.on.clipboard", hint: "Paste address") {
-                            if let text = NSPasteboard.general.string(forType: .string) {
-                                m.newAddress = text.trimmingCharacters(in: .whitespacesAndNewlines)
-                            }
-                        }
-                    }
-                    if !address.isEmpty && !valid {
-                        Note(
-                            "Enter a 32-character node address different from your updater address.",
-                            "exclamationmark.triangle", .amber)
-                    } else if existing {
-                        Note("This node is already saved. Continue to refresh its settings.")
-                    } else {
-                        Note(
-                            "Settings arrive in groups. On a slow radio link, the first read can take several minutes.")
-                    }
-                }.padding(.vertical, 25)
+                }.padding(.vertical, 12)
             }
             Line()
             HStack {
@@ -268,7 +277,6 @@ struct AddNode: View {
                 }
                 Spacer()
                 Action("Read via LXMF", "arrow.triangle.2.circlepath", .primary, 40) {
-                    m.newAddress = address
                     m.add()
                 }.disabled(!valid).keyboardShortcut(.defaultAction)
             }.padding(.top, 16)

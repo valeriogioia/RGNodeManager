@@ -52,6 +52,8 @@ import SwiftUI
                     .disabled(!model.canNavigate || model.page == .connection)
                 Button("Add Node…") { model.beginAdd() }.keyboardShortcut("n")
                     .disabled(!model.canNavigate || !model.profile.configured || model.page != .settings)
+                Button("Edit Saved Node…") { model.editSavedNode() }
+                    .disabled(!model.canNavigate || !model.hasNode || model.page != .settings)
                 Button("Identity & Release Key…") { model.panel = .identity }.keyboardShortcut("i")
                     .disabled(!model.canNavigate)
                 Divider()

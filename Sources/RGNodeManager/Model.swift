@@ -1,8 +1,13 @@
 import SwiftUI
 
+enum NodeDestination: Equatable {
+    case saved(String)
+    case add
+}
+
 enum Page { case welcome, restore, connection, add, settings }
 enum Panel: String, Identifiable {
-    case identity, review, sending, success, failed, remove
+    case identity, editNode, review, sending, success, failed, remove
     var id: String { rawValue }
 }
 enum TestResult: Equatable {
@@ -17,11 +22,12 @@ enum ReadPhase { case idle, fetching, waiting, paused, partial, ready }
     @Published var profile = Profile()
     @Published var page = Page.welcome
     @Published var panel: Panel?
+    @Published var pendingDestination: NodeDestination?
     @Published var section = Area.ip
     @Published var connection = LinkConfig()
     @Published var checks: [UUID: TestResult] = [:]
     @Published var otherCheck = TestResult.waiting
-    @Published var newAddress = ""
+    @Published var nodeDraft = NodeDraft()
     @Published var restored = ""
     @Published var filename = ""
     @Published var issue = ""
@@ -202,25 +208,55 @@ enum ReadPhase { case idle, fetching, waiting, paused, partial, ready }
         message("Address copied")
     }
 
-    /// Leave configuration without saving the draft connection.
+    /// Return to the current node or to identity setup before any nodes exist.
     func backFromSetup() {
         guard canNavigate else { return }
-        checkEpoch = UUID()
-        if page == .connection && connection != profile.link { engine.shutdown() }
-        issue = ""
-        connection = profile.link
-        page = hasNode ? .settings : .welcome
+        if hasNode {
+            openNode(.saved(node.id))
+        } else {
+            resetConnectionDraft()
+            page = .welcome
+        }
     }
 
-    /// Begin a fresh edit of the persisted network configuration.
-    func openConnection() {
-        guard canNavigate else { return }
+    /// Leave the active connection untouched and ignore outstanding TCP probe results.
+    private func resetConnectionDraft() {
         checkEpoch = UUID()
         issue = ""
         checks = [:]
         otherCheck = .waiting
         connection = profile.link
+    }
+
+    /// Begin a fresh edit of the persisted network configuration.
+    func openConnection() {
+        guard canNavigate else { return }
+        resetConnectionDraft()
         page = .connection
+    }
+
+    /// Navigate using the saved link. Only a different node needs a new LXMF read.
+    func openNode(_ destination: NodeDestination, discardDraft: Bool = false) {
+        guard canNavigate, profile.configured else { return }
+        if case .saved(let id) = destination, !profile.nodes.contains(where: { $0.id == id }) { return }
+        if page == .connection && connection != profile.link && !discardDraft {
+            pendingDestination = destination
+            return
+        }
+        pendingDestination = nil
+        if page == .connection { resetConnectionDraft() }
+        switch destination {
+        case .saved(let id):
+            guard let index = profile.nodes.firstIndex(where: { $0.id == id }) else { return }
+            if index == profile.current {
+                if page != .settings { issue = "" }
+                page = .settings
+            } else {
+                select(index)
+            }
+        case .add:
+            beginAdd()
+        }
     }
 
     /// Accept the configuration only after the actual Reticulum engine starts.
@@ -263,7 +299,7 @@ enum ReadPhase { case idle, fetching, waiting, paused, partial, ready }
                 profile.configured = true
                 connecting = false
                 page = hasNode ? .settings : .add
-                newAddress = ""
+                nodeDraft = NodeDraft()
                 if hasNode { read() }
                 save()
             } catch {
@@ -291,20 +327,48 @@ enum ReadPhase { case idle, fetching, waiting, paused, partial, ready }
     func beginAdd() {
         guard canNavigate, profile.configured else { return }
         issue = ""
-        newAddress = ""
+        nodeDraft = NodeDraft()
         page = .add
     }
 
     /// Store one copy of each LXMF destination and start reading it.
     func add() {
-        let hash = newAddress.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        guard canNavigate, profile.configured, validHash(hash), hash != profile.identity else { return }
+        guard canNavigate, profile.configured, nodeDraft.isValid(updater: profile.identity) else { return }
+        let hash = nodeDraft.destination
         if let index = profile.nodes.firstIndex(where: { $0.id == hash }) {
+            if let alias = nodeDraft.alias { profile.nodes[index].friendlyName = alias }
             select(index)
             return
         }
-        profile.nodes.append(Device(id: hash))
+        profile.nodes.append(Device(id: hash, friendlyName: nodeDraft.alias))
         select(profile.nodes.count - 1)
+    }
+
+    /// Edit only local metadata. A verified destination stays tied to its cached settings.
+    func editSavedNode() {
+        guard page == .settings, hasNode, canNavigate else { return }
+        nodeDraft = NodeDraft(address: node.id, friendlyName: node.friendlyName ?? "")
+        panel = .editNode
+    }
+
+    var canSaveNode: Bool {
+        guard panel == .editNode, hasNode, nodeDraft.isValid(updater: profile.identity) else { return false }
+        if nodeDraft.destination == node.id { return true }
+        return node.canCorrectAddress && !profile.nodes.contains { $0.id == nodeDraft.destination }
+    }
+
+    /// Reopen a corrected address, or save just the friendly name without any radio traffic.
+    func saveNode() {
+        guard canSaveNode, !reading, !connecting, changes.isEmpty else { return }
+        let corrected = nodeDraft.destination != node.id
+        profile.nodes[profile.current].friendlyName = nodeDraft.alias
+        panel = nil
+        if corrected {
+            profile.nodes[profile.current].id = nodeDraft.destination
+            select(profile.current)
+        } else {
+            save()
+        }
     }
 
     /// Keep the address and cached fields tied to a single selection.

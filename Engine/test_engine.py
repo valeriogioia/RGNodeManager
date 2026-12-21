@@ -80,6 +80,39 @@ class TransportTests(unittest.TestCase):
             send.assert_not_called()
             self.assertEqual(self.session.ask(b"\x08\x01", 0x12, allow_cancel=True), b"\x12\x01\x00")
 
+    def test_path_progress_and_deadlines(self):
+        """Distinguish a missing announce, missing route and lost TCP connection without real waits."""
+        address = os.urandom(16).hex()
+        self.session.tcp = True
+        for known, online, seconds, status, failure in (
+            (False, True, 120, "TCP connected · Waiting for LXMF announce", "No announce"),
+            (True, True, 120, "Node identity known", "no current route"),
+            (False, False, 120, "TCP disconnected", "TCP disconnected"),
+        ):
+            with self.subTest(known=known, online=online):
+                events = []
+                self.session.last_path = {}
+                clock = SimpleNamespace(now=0)
+                timer = SimpleNamespace(monotonic=lambda: clock.now)
+                interface = SimpleNamespace(online=online)
+                with (
+                    patch.object(engine, "time", timer),
+                    patch.object(engine, "TCPClientInterface", SimpleNamespace),
+                    patch.object(RNS.Transport, "interfaces", [interface]),
+                    patch.object(RNS.Identity, "recall", return_value=object() if known else None),
+                    patch.object(RNS.Transport, "has_path", return_value=False),
+                    patch.object(self.session, "announce"),
+                    patch.object(RNS.Transport, "request_path") as request,
+                    patch.object(self.session.cancelled, "wait", side_effect=lambda dt: setattr(clock, "now", clock.now + dt)),
+                ):
+                    with self.assertRaisesRegex(engine.EngineError, failure):
+                        self.session.select(address, self.session.cancelled, lambda message: events.append(message))
+                self.assertEqual(clock.now, seconds)
+                self.assertIn(status, events[0])
+                self.assertIn(f"{seconds - 5} / {seconds} s", events[-1])
+                self.assertEqual(len(events), seconds // 5)
+                self.assertEqual(request.call_count, 8)
+
     def test_configs(self):
         """Keep host and serial values from injecting additional RNS settings."""
         servers = [{"host": "127.0.0.1", "port": "4321"}, {"host": "example.org", "port": "1234"}]
@@ -265,6 +298,21 @@ class LoopbackTests(unittest.TestCase):
         self.client = self.launch(sys.executable, __file__, "--client", cwd=storage)
         start = self.request("start", storage=str(storage), identity=base64.b64encode(secret).decode(), link=link)
         self.assertEqual(start[-1]["address"], RNS.Destination.hash(identity, "lxmf", "delivery").hex())
+        # A connected server can still be missing an announce for the selected address.
+        identifier = str(uuid.uuid4())
+        command = dict(id=identifier, op="read", keys=["name"], node=os.urandom(16).hex())
+        self.client.stdin.write(json.dumps(command).encode() + b"\n")
+        while True:
+            event = json.loads(self.line(self.client))
+            self.assertEqual(event["event"], "progress")
+            if "TCP" in event["message"]:
+                self.assertIn("TCP connected · Waiting for LXMF announce", event["message"])
+                break
+        self.client.stdin.write(json.dumps(dict(id=identifier, op="cancel")).encode() + b"\n")
+        while (event := json.loads(self.line(self.client, timeout=3)))["event"] == "progress":
+            continue
+        self.assertIn("cancelled", event["message"])
+
         pages = self.request("read", node=address, keys=["name", "wifi"])
         self.assertEqual(pages[-1]["values"], {"name": "Test"})
         self.assertEqual(pages[-2]["unsupported"], ["wifi"])
