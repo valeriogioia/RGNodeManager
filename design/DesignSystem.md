@@ -4,7 +4,7 @@
 
 Open **RGNodeManager-macOS.html** in a browser from a local checkout. It works offline. Press `/` to find a component or screen, Return to open a match and Escape to clear the filter or close an enlarged image. Copy examples and color values directly from the catalog. On GitHub, use this page to review the same rules and native examples.
 
-The [original boards](README.md) establish the visual direction. This guide specifies the current interactions and links to the views that implement them. Some early screenshots predate the node switcher and Settings gear. Use the current SwiftUI source for control APIs, labels and availability. Keep explorations separate until approved.
+The [original boards](README.md) establish the visual direction. This guide specifies the current interactions and links to the views that implement them. Use the current SwiftUI source for control APIs, labels and availability. Keep explorations separate until approved.
 
 ## Start with the task
 
@@ -57,6 +57,8 @@ For a local text field use `Entry(title:text:)`. Supply `options` for the menu v
 
 Selection has a leading bar. A check indicates a completed setup step, a clock indicates missing fields and a dot means edits. Keep these states independent. Preserve the active node when switching sections. Show the friendly name and the address where a mistaken destination matters.
 
+Keep the first-node setup flow in the main window. After setup, use **Nodes** to switch boards and the gear to open [Settings](RGNodeManager-macOS.html#settings). Open **Local identity** and **Connection** in the same [Settings window](../Sources/RGNodeManager/SettingsWindow.swift) from every entry point. They apply to all saved nodes on this Mac. Opening Settings must preserve the main window’s selected node, section and draft.
+
 ![TCP test outcomes and an incomplete settings read with a retry action](kit/Status.png)
 
 Use an indeterminate indicator for discovery. Use counts or measured progress only when a total exists. During a partial read, let the user retry just the missing fields. Keep drafts on verified fields. Use [`Manager.canNavigate`, `problem` and `readyToSend`](../Sources/RGNodeManager/Model.swift) to gate commands consistently in menus, buttons and shortcuts.
@@ -89,23 +91,23 @@ Use the macOS system font. `Heading` uses bold 31/37 pt, `Band` bold 19/22 pt, `
 | Default 1120 × 710 | 60 | 43 | 38 | 36 | 12 / 22 | [Default](kit/SizesDefault.png) |
 | Roomy example 1280 × 860 | 70 | 50 | 45 | 44 | 19 / 30 | [Roomy](kit/SizesRoomy.png) |
 
-Read `@Environment(\.managerSize)` in the main content area. Short means height below 680 pt. Roomy needs width ≥ 1220 and height ≥ 790 pt. Use `size.railWidth` for the sidebar, 24.8% of content width bounded to 262–346 pt. Keep the node editor’s 28 pt horizontal inset, 16 pt column gap, 6 pt label gap and scrollable middle. Use the existing 520 pt node sheets and 540 pt app Settings layout for those contexts. Preserve the footer at minimum size, including while a banner is visible.
+Read `@Environment(\.managerSize)` in the main content area. Short means height below 680 pt. Roomy needs width ≥ 1220 and height ≥ 790 pt. Use `size.railWidth` for the sidebar, 24.8% of content width bounded to 262–346 pt. Keep the node editor’s 28 pt horizontal inset, 16 pt column gap, 6 pt label gap and scrollable middle. Use the existing 520 pt node sheets and 740 pt app Settings layout for those contexts. Preserve the footer at minimum size, including while a banner is visible.
 
 ## Screen library
 
 | Reference | Implementation | What to keep |
 | --- | --- | --- |
 | [First launch](../docs/screenshots/Identity.png) | [Welcome](../Sources/RGNodeManager/Shell.swift) | Offer creation or recovery and storage for the identity shared by every node. |
-| [Local identity](../docs/screenshots/ReleaseKey.png) | [IdentityDetails](../Sources/RGNodeManager/IdentityDetails.swift) | **Updater 1** is the Mac’s LXMF address. **Release key 1** is the public firmware key. Keep backup and recovery actions available. |
-| [Reticulum Connection](../docs/screenshots/Connection.png) | [Connections](../Sources/RGNodeManager/Connections.swift) | TCP servers, Local instance and LoRa USB share one saved link. Test without saving. Warn before discarding a connection draft. |
+| [Identity and release key setup](../docs/screenshots/ReleaseKey.png) | [IdentityDetails](../Sources/RGNodeManager/IdentityDetails.swift) | **Updater 1** is the Mac’s LXMF address. **Release key 1** is the public firmware key. Keep backup and recovery actions available. |
+| [Reticulum setup](../docs/screenshots/Connection.png) | [Connections](../Sources/RGNodeManager/Connections.swift) | Let users test TCP servers, Local instance or LoRa USB before continuing to the first node. |
 | [Add node](../docs/screenshots/Add.png) | [NodeDetailsFields](../Sources/RGNodeManager/NodeDetails.swift) | Ask for **Telemetry Address (LXMF)** only. Never ask for Node Hash. **Friendly name** is local and optional. |
 | [Node settings](../docs/screenshots/LoRa.png) | [SettingsView](../Sources/RGNodeManager/Editor.swift) | Separate the name on the board from its local label. Preserve the 268-byte limit, status, draft and destination. |
 | [Review](../docs/screenshots/Review.png) | [PanelView](../Sources/RGNodeManager/Editor.swift) | Compare before and after, explain the restart, offer **Keep editing** and protect active operations. |
 | [Telemetry](../docs/screenshots/Telemetry.png) | [TelemetryPanel](../Sources/RGNodeManager/TelemetryPanel.swift) | Keep the previous successful reading while waiting. Missing measurements leave gaps. Export the selected node’s history. |
 | [Board firmware](../docs/screenshots/Firmware.png) | [FirmwarePanel](../Sources/RGNodeManager/FirmwarePanel.swift) | Check the target, require confirmation and retain safe stop and quit behavior. |
-| [App Settings](kit/AppSettings.png) | [AppSettings](../Sources/RGNodeManager/AppSettings.swift) | A daily check offers a download. Confirm, show progress, allow cancellation and apply at next launch. |
-
-**Exploration.** The [Settings proposal](RGNodeManager-macOS.html#proposal) groups General, Local identity and Connection in one window after setup. It illustrates an alternative navigation model with current SwiftUI views. The shipping navigation remains the reference for implementation.
+| [Settings → General](kit/AppSettings.png) | [AppSettings](../Sources/RGNodeManager/AppSettings.swift) | The gear and ⌘, open Settings. Keep version, update checks, release notes and optional private access together. Ask before downloading. |
+| [Settings → Local identity](kit/IdentityPane.png) | [IdentityDetails](../Sources/RGNodeManager/IdentityDetails.swift) | ⌘I opens this tab. Reuse setup controls for storage, backups, copying public values and managing the firmware release key. |
+| [Settings → Connection](kit/ConnectionPane.png) | [Connections](../Sources/RGNodeManager/Connections.swift) | ⌥⌘, opens this tab. Keep the connection draft across tabs. Ask before discarding it on cancel or close. Save the link only after a successful connection. |
 
 ## Reviewing changes
 

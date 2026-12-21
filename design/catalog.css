@@ -96,7 +96,7 @@ pre { padding: 16px; line-height: 1.7; white-space: pre-wrap; overflow-wrap: any
 .view { display: grid; grid-template-columns: minmax(0, 1fr) minmax(225px, 28%); gap: 26px; align-items: start }
 .preview { width: 100%; display: grid; place-items: center; cursor: zoom-in; min-height: 160px; border: 1px solid var(--fine); border-radius: 10px; overflow: hidden }
 .preview img { width: 100%; max-width: var(--width,100%); height: auto }
-.view .meta, .proposal .meta { color: var(--ice); margin: 0 0 10px }
+.view .meta { color: var(--ice); margin: 0 0 10px }
 .view .links { border-top: 1px solid var(--fine); padding-top: 14px; display: grid; gap: 7px }
 .note { margin-top: 10px; color: var(--pale) }
 .guidance { padding: 18px 0; border-bottom: 1px solid var(--fine); display: grid; grid-template-columns: 24% minmax(0,1fr); gap: 20px }
@@ -112,10 +112,9 @@ pre { padding: 16px; line-height: 1.7; white-space: pre-wrap; overflow-wrap: any
 .measure code { font-size: 13px; text-align: right; color: white }
 .sizebox { background: var(--sidebar); border-radius: 10px; padding: 14px 18px }
 .sizebox .measure:last-child { border-bottom: none }
-.proposal { max-width: 800px; margin: 24px auto; padding: 20px; border: 1px solid var(--fine); border-radius: 14px }
-.proposal img { width: 100%; max-width: var(--width); margin: 0 auto; display: block }
-.proposal .samples { margin: 0 auto 20px }
-.proposal .meta { color: var(--amber) }
+.gallery { margin-bottom: 20px }
+.gallery a { display: flex; justify-content: space-between; align-items: center; padding: 8px 0; border-bottom: 1px solid var(--fine) }
+.gallery [aria-current] { color: white; font-weight: 650 }
 .check { gap: 12px; align-items: baseline; padding: 15px 0; cursor: pointer; border-bottom: 1px solid var(--fine) }
 .check input { accent-color: var(--coral); width: 17px; height: 17px; flex: none; align-self: flex-start; margin-top: 3px }
 #announcement { position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%); background: var(--navy); color: white; border: 1px solid var(--ice); border-radius: 24px; padding: 9px 20px; z-index: 20 }
@@ -152,7 +151,6 @@ dialog img { margin: 0 auto; max-width: 100%; width: auto }
     .samples { width: 100% }
     .samples > * { padding: 8px 10px; font-size: 13px }
     .guidance { grid-template-columns: 1fr; gap: 8px }
-    .proposal { padding: 10px }
     .specimen .picture { padding: 0 }
     .swatch i { width: 44px; height: 44px }
     .bar h2 { font-size: 20px }

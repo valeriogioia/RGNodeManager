@@ -41,18 +41,27 @@ import SwiftUI
         try capture("SizesShort", sizing, size: CGSize(width: 940, height: 620))
         try capture("SizesDefault", sizing)
         try capture("SizesRoomy", sizing, size: CGSize(width: 1280, height: 860))
-        try capture("AppSettings", AppSettings(updates: updates), width: 540, inset: 0)
-
-        // Separate pane specimens for the navigation study. No address or server is ever contacted.
+        // Render all three Settings tabs with an ephemeral, in-memory profile.
+        model.createIdentity()
         model.profile.identity = String(repeating: "abcd1234", count: 4)
         model.profile.configured = true
         model.changes = [:]
         let first = Gateway(host: "relay.example.org")
         let second = Gateway(host: "backup.example.org")
-        model.connection = LinkConfig(servers: [first, second])
+        model.page = .settings
+        model.profile.link = LinkConfig(servers: [first])
+        model.beginSettingsConnection()
+        model.connection.servers.append(second)
         model.checks = [first.id: .ready(26), second.id: .timeout]
-        try capture("IdentityPane", IdentityDetails().environmentObject(model), width: 540, inset: 24)
-        try capture("ConnectionPane", Connections().environmentObject(model).frame(height: 535), width: 720, inset: 0)
+        let settings = SettingsWindow()
+        let names: [SettingsPane: String] = [
+            .general: "AppSettings", .identity: "IdentityPane", .connection: "ConnectionPane",
+        ]
+        for pane in SettingsPane.allCases {
+            settings.pane = pane
+            let view = AppSettings(updates: updates, settings: settings).environmentObject(model)
+            try capture(names[pane]!, view, width: 740, inset: 0)
+        }
     }
 
     private static var actions: some View {

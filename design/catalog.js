@@ -12,17 +12,16 @@ const groups = [
     ["Screen library", [
         ["identity", "Set up identity", "key", "Welcome restore onboarding storage Keychain"],
         ["key", "Identity & release key", "lock", "backup updater IdentityDetails"],
-        ["connection", "Reticulum Connection", "network", "TCP test ServerRow USB shared"],
+        ["connection", "Reticulum setup", "network", "connection TCP test ServerRow USB shared"],
         ["add", "Add node", "plus", "friendly name telemetry address NodeDetailsFields"],
         ["radio", "Node settings", "radio", "LoRa editor fields TX Power draft"],
         ["review", "Review changes", "review", "send trial PanelView"],
         ["telemetry", "Telemetry", "chart", "History chart CSV overview readings"],
         ["firmware", "Firmware update", "download", "install firmware board"],
-        ["settings", "App Settings", "settings", "general updater auto download"],
+        ["settings", "App Settings", "settings", "General updater auto download Local identity Connection Reticulum TCP storage release key"],
     ]],
     ["Contributing", [
         ["checklist", "Review checklist", "check", "pull request VoiceOver accessibility new variant"],
-        ["proposal", "Settings proposal", "tabs", "exploration navigation Local identity Connection general"],
     ]],
 ];
 // Simple line icons for the document outline. The native examples use SF Symbols.
@@ -41,7 +40,6 @@ const paths = {
     download: "M3 12a9 9 0 1 0 18 0 9 9 0 0 0-18 0 M12 7v10 M8 13l4 4 4-4",
     settings: "M3 6h7 M15 6h6 M10 4h5v4h-5z M3 12h2 M10 12h11 M5 10h5v4H5z M3 18h10 M18 18h3 M13 16h5v4h-5z",
     check: "M3 12a9 9 0 1 0 18 0 9 9 0 0 0-18 0 M8 12l3 3 6-6",
-    tabs: "M3 5h18v14H3z M3 10h18 M9 5v5 M15 5v5",
 };
 const samples = {
     "design-system": {
@@ -84,14 +82,13 @@ const samples = {
 
 const screens = {
     identity: ["Set up your identity", "Identity", 940, "Shell", "Choose where the shared identity lives before creating or restoring it.", "Keep both actions accessible at minimum size. The mast is decorative. Recovering a known identity must keep saved nodes and its original address.", "Welcome · IdentityStoragePicker", "key"],
-    key: ["Identity & release key", "ReleaseKey", 520, "IdentityDetails", "Keep the local LXMF address and the public firmware release key separately labelled.", "Use the same IdentityDetails in setup and in the identity sheet. Public values can be copied. Backups and private keys must stay out of previews.", "IdentityDetails · PublicKeyRow", "connection"],
-    connection: ["Reticulum Connection", "Connection", 940, "Connections", "Let users test each TCP server or the whole list before saving.", "Keep the active server mode visible. A test must leave the saved configuration intact. Make the current node reachable without saving a draft.", "Connections · ServerRow · TestIndicator", "add"],
+    key: ["Identity & release key", "ReleaseKey", 520, "IdentityDetails", "Keep the local LXMF address and the public firmware release key separately labelled.", "Use IdentityDetails during setup and in Settings → Local identity. Public values can be copied. Backups and private keys must stay out of previews.", "IdentityDetails · PublicKeyRow", "connection"],
+    connection: ["Reticulum setup", "Connection", 940, "Connections", "Let users test each TCP server or the whole list before adding their first node.", "Keep the active connection mode visible. Tests leave the saved configuration intact. After setup, the same controls appear in Settings → Connection.", "Connections · ServerRow · TestIndicator", "add"],
     add: ["Add node", "Add", 1280, "NodeDetails", "Ask only for Telemetry Address (LXMF) and an optional friendly name.", "The name lives on the Mac. The board may supply a name after a read. Keep storage for the shared identity distinct from this node’s address.", "NodeDetailsFields · Entry · IconTap", "radio"],
-    radio: ["Node settings", "LoRa", 1397, "Editor", "Show the selected node, the freshness of the values and the unsent draft together.", "Use the settings schema to build rows. Keep the byte count and Review changes reachable while the form scrolls. Allow a retry to fill in missing values without losing edits.", "SettingsView · BlockView · EditorField", "review"],
+    radio: ["Node settings", "LoRa", 1280, "Editor", "Show the selected node, the freshness of the values and the unsent draft together.", "Use the settings schema to build rows. Keep the byte count and Review changes reachable while the form scrolls. Allow a retry to fill in missing values without losing edits.", "SettingsView · BlockView · EditorField", "review"],
     review: ["Review changes", "Review", 520, "Editor", "Let the user verify the destination and each change before sending.", "Show the old and proposed values with a direction arrow. Describe secret changes with words such as “Updated”. Explain the restart and keep the return path to editing.", "PanelView · AddressRow · Action", "states"],
     telemetry: ["Telemetry", "Telemetry", 1280, "TelemetryPanel", "Keep the last successful sample visible while waiting for the next reply.", "Pair readings with units and time. Leave gaps for unavailable measurements. Keep Overview, Radio & traffic, History and Setup scoped to the current node.", "TelemetryPanel · TelemetryChart", "firmware"],
     firmware: ["Firmware update", "Firmware", 520, "FirmwarePanel", "Confirm the target board and image before starting a firmware transfer.", "Use separate checking, installation, restart and verification states. Preserve stop and quit protections for active work. App updates have their own confirmation.", "FirmwarePanel · PanelView", "settings"],
-    settings: ["App Settings", "AppSettings", 540, "AppSettings", "⌘, or the gear opens Settings for Manager on this Mac.", "Daily checks only offer an update. Ask before downloading. Keep progress and cancellation available and make the next-launch installation explicit. Private release access is optional.", "AppSettings · UpdateStatus", "proposal"],
 };
 const colors = [
     ["base", "19192F", "Main canvas"], ["sidebar", "15152A", "Header and sidebar"],
@@ -111,9 +108,9 @@ const sizes = {
     roomy: ["Roomy", "1280 × 860", "317", "70", "37", "50", "45", "44", "19", "30"],
 };
 const panes = {
-    proposal: ["General", "AppSettings", 540, "Keep the version, release notes, update checks and private release access together."],
-    "proposal-identity": ["Local identity", "IdentityPane", 540, "Reuse IdentityDetails for the shared LXMF identity, storage, backup and public firmware key. Keep ⌘I as a direct path."],
-    "proposal-connection": ["Connection", "ConnectionPane", 720, "Reuse Connections for TCP, shared Reticulum and USB. Keep ⌥⌘, as a shortcut. Save only after a successful connection. Confirm before discarding an edited draft."],
+    settings: ["General", "AppSettings", "AppSettings", "⌘,", "Keep the app version, update checks, release notes and optional private access together. Ask before downloading. Show progress, allow cancellation and explain installation at next launch."],
+    "settings-identity": ["Local identity", "IdentityPane", "IdentityDetails", "⌘I", "Reuse the shared identity controls for storage and encrypted backups. Label the updater address and public firmware key separately. Changing storage keeps the same address for all nodes."],
+    "settings-connection": ["Connection", "ConnectionPane", "Connections", "⌥⌘,", "Reuse TCP servers, Local instance and LoRa USB from setup. Switching tabs preserves the draft. Confirm before discarding changes on cancel or close. Save only after a successful connection."],
 };
 const checklist = [
     "Link the screen and state. If there is no mockup, name the closest reference and the components you reused.",
@@ -235,26 +232,28 @@ function states() {
 function screen(id) {
     const [title, file, width, source, lead, notes, names, next] = screens[id];
     const original = {identity: "Identity", connection: "Connection", radio: "Settings"}[id];
-    const path = id === "settings" ? "kit/" : "../docs/screenshots/";
     return header("Screen library", title, lead) + '<div class="view"><figure>' +
-        picture(path + file, title + ". " + lead, title, width, "preview") +
+        picture("../docs/screenshots/" + file, title + ". " + lead, title, width, "preview") +
         '<figcaption class="note">Select the image to enlarge it. All data is synthetic.</figcaption></figure>' +
         '<div><div class="meta">Interaction</div><p>' + notes + '</p><h3>SwiftUI</h3><p>' + names + '</p>' +
         '<div class="links">' + sources(source) + (original ? '<a href="' + original + '.png">Original board ↗</a>' : "") +
         reference(next) + '</div></div></div>' +
-        '<p class="space">Use the screen for the flow and the <a href="#design-system">native component examples</a> for control states. Earlier captures may omit newer toolbar items.</p>';
+        '<p class="space">Use the screen for the flow and the <a href="#design-system">native component examples</a> for control states. The gear opens <a href="#settings">App Settings</a>.</p>';
 }
 
-/** Preview an alternative arrangement of existing panes without changing the shipped navigation. */
-function proposal(id) {
-    const [label, file, width, note] = panes[id];
-    return header("Exploration · Proposed navigation", "One Settings window",
-        "Group preferences that apply to every node on this Mac. Keep the first-launch setup and give the main window a node switcher, connection status and a Settings shortcut.") +
-        '<div class="proposal">' + choices(panes, id, "Proposed Settings sections") +
-        '<img src="kit/' + file + '.png" style="--width:' + width + 'px" alt="' + label + ' controls from the existing SwiftUI view">' +
-        '<div class="meta">Proposal · ' + label + '</div><p>' + note + '</p></div>' +
-        '<p>Only the section switcher is interactive. The existing controls are native snapshots. The current app still opens identity and connection from the main window.</p>' +
-        '<div class="links">' + reference("settings") + reference("key") + reference("connection") + '</div>';
+/** Show the complete native window for each pane, with separate gallery navigation. */
+function settingsGallery(id) {
+    const [label, file, source, , note] = panes[id];
+    const links = Object.entries(panes).map(([key, [title, , , shortcut]]) =>
+        '<a href="#' + key + '"' + (id === key ? ' aria-current="page"' : '') +
+        '>' + title + ' <kbd>' + shortcut + '</kbd></a>').join("");
+    return header("Screen library", "App Settings",
+        "The gear opens Settings for all nodes on this Mac. Keep first setup in the main window and preserve the selected node when Settings opens.") +
+        '<div class="view"><figure>' + picture("kit/" + file, label + ". " + note, "Settings · " + label, 740, "preview") +
+        '<figcaption class="note">Select the image to enlarge it. All data is synthetic.</figcaption></figure>' +
+        '<div><div class="meta">View screenshot</div><nav class="gallery" aria-label="Settings screenshots">' + links +
+        '</nav><h3>' + label + '</h3><p>' + note + '</p><div class="links">' + sources(source) +
+        reference("identity") + reference("connection") + '</div></div></div>';
 }
 
 /** Keep review progress in this document only, without cookies or local storage. */
@@ -283,6 +282,9 @@ function filter() {
             if (key === "design-system") {
                 const sample = query && Object.keys(samples).find(name => match(samples[name].title + " " + samples[name].caption));
                 link.setAttribute("href", "#" + (sample || key));
+            } else if (key === "settings") {
+                const pane = query && Object.keys(panes).find(name => match("App Settings " + panes[name].join(" ")));
+                link.setAttribute("href", "#" + (pane || key));
             }
         }
         section.hidden = !count;
@@ -299,12 +301,13 @@ function setExpanded(open) {
 
 /** Render only a known route. Preserve the reading position when switching samples. */
 function render(initial = false) {
-    const id = location.hash.slice(1) || "design-system";
+    // Keep bookmarks from the earlier Settings exploration working.
+    const id = location.hash.slice(1).replace(/^proposal(?=-|$)/, "settings") || "design-system";
     let parent = id;
     let page;
     if (has(samples, id)) { page = components(id); parent = "design-system"; }
     else if (has(sizes, id)) { page = layout(id); parent = "layout"; }
-    else if (has(panes, id)) { page = proposal(id); parent = "proposal"; }
+    else if (has(panes, id)) { page = settingsGallery(id); parent = "settings"; }
     else if (has(screens, id)) page = screen(id);
     else if (id === "colors") page = colorPage();
     else if (id === "states") page = states();
@@ -321,7 +324,7 @@ function render(initial = false) {
     }
     if (!same) window.scrollTo(0, 0);
     if (!initial) {
-        const target = restoreFocus && main.querySelector(".samples [aria-current]");
+        const target = restoreFocus && main.querySelector("nav [aria-current]");
         (target || main).focus({preventScroll: true});
     }
 }
