@@ -125,8 +125,11 @@ enum AppUpdateRequest: Sendable, Equatable {
         do { try child.run() } catch { throw URLError(.cannotOpenFile) }
         let pid = child.processIdentifier
         defer {
-            if pid > 0 && child.isRunning { kill(pid, SIGKILL) }
-            child.waitUntilExit()
+            // The read loop already observes normal termination. Only wait when stopping an active child.
+            if pid > 0 && child.isRunning {
+                kill(pid, SIGKILL)
+                child.waitUntilExit()
+            }
         }
         var buffer = AppUpdateBuffer(request: self, progress: progress)
         var chunk = [UInt8](repeating: 0, count: 65_536)

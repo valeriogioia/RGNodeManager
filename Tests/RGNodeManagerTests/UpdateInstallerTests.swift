@@ -1,4 +1,5 @@
 import CryptoKit
+import Darwin
 import Foundation
 import Testing
 @testable import RGNodeManager
@@ -188,6 +189,24 @@ struct UpdateInstallerTests {
         }
         try data.write(to: file)
         #expect(throws: UpdateInstaller.Failure.self) { try stage(archive()) }
+        #expect(!FileManager.default.fileExists(atPath: pending.path))
+    }
+
+    /// A competing transaction must keep its lock and its queued package until it finishes.
+    @Test func competingInstallerKeepsPendingUpdate() throws {
+        defer { try? FileManager.default.removeItem(at: folder) }
+        try stage(archive())
+        let owner = open(storage.path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+        try #require(owner >= 0)
+        defer { close(owner) }
+        try #require(flock(owner, LOCK_EX | LOCK_NB) == 0)
+        let other = installer()
+        #expect(other.applyOnLaunch() == UpdateInstaller.Failure.locked.localizedDescription)
+        #expect(throws: UpdateInstaller.Failure.self) { try other.discard() }
+        #expect(FileManager.default.fileExists(atPath: pending.path))
+        #expect(try installedVersion() == "1.0.0")
+        try #require(flock(owner, LOCK_UN) == 0)
+        try other.discard()
         #expect(!FileManager.default.fileExists(atPath: pending.path))
     }
 

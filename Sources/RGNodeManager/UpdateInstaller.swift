@@ -181,6 +181,8 @@ struct UpdateInstaller: Sendable {
         guard fd >= 0 else { throw Failure.location }
         defer { close(fd) }
         guard flock(fd, LOCK_EX | LOCK_NB) == 0 else { throw Failure.locked }
+        // A concurrent process launch can briefly retain a duplicate descriptor.
+        defer { _ = flock(fd, LOCK_UN) }
         try body()
     }
 
