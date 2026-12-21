@@ -16,7 +16,7 @@ import tempfile
 import threading
 from types import SimpleNamespace
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 import uuid
 import LXMF
 import RNS
@@ -142,6 +142,92 @@ class TransportTests(unittest.TestCase):
         self.assertNotIn(b"undecodable", output.getvalue())
 
 
+class RestartTests(unittest.TestCase):
+    """Drive the real status polling loop with a deterministic clock and simulated routes."""
+
+    def setUp(self):
+        """Use an isolated session with no interfaces, timers or real destinations."""
+        self.now = 0.0
+        self.direct = SimpleNamespace(online=True, socket=object())
+        self.session = engine.Session.__new__(engine.Session)
+        self.session.tcp = True
+        self.session.local = SimpleNamespace(hash=b"local")
+        self.session.node = SimpleNamespace(hash=b"node")
+        self.session.replies = deque()
+        self.session.arrived = threading.Condition()
+        self.session.cancelled = threading.Event()
+        self.session.router = Mock()
+        self.session.progress = Mock()
+        self.session.announce = Mock()
+        self.session.request_path = Mock()
+        self.sent = []
+        self.session.transmit = lambda packet: self.sent.append((self.now, packet))
+        self.enterContext(patch.object(engine, "time", SimpleNamespace(monotonic=lambda: self.now)))
+        self.enterContext(patch.object(engine, "TCPClientInterface", SimpleNamespace))
+        self.hops = self.enterContext(patch.object(RNS.Transport, "hops_to", return_value=1))
+        self.enterContext(patch.object(RNS.Transport, "next_hop_interface", return_value=self.direct))
+        self.enterContext(patch.object(self.session.arrived, "wait", side_effect=self.advance))
+
+    def advance(self, seconds):
+        """Move time forward without sleeping or holding an actual socket."""
+        self.now += seconds
+
+    def test_direct_reconnect(self):
+        """Skip offline checks, retry on a new socket and ignore a retired ticket."""
+        self.direct.online = False
+
+        def tick(seconds):
+            """Reconnect twice, with a stale packet arriving on the first connection."""
+            self.advance(seconds)
+            if self.now == 3.5:
+                self.direct.online = True
+            if self.now == 4:
+                self.session.replies.append((self.now, b"\x10old"))
+            if self.now == 6:
+                self.direct.socket = object()
+            if self.now == 6.25:
+                self.session.replies.append((self.now, b"\x10new"))
+
+        self.session.arrived.wait.side_effect = tick
+        result = self.session.ask(b"\x03", 0x10, restarting=True, accepts=lambda reply: reply.endswith(b"new"))
+        self.assertEqual(result, b"\x10new")
+        self.assertEqual(self.sent, [(3.5, b"\x03"), (5.5, b"\x03"), (6, b"\x03")])
+        self.assertEqual(self.session.router.announce.call_count, 2)
+        self.session.router.announce.assert_called_with(b"local", attached_interface=self.direct)
+        self.session.request_path.assert_not_called()
+        messages = [event.kwargs["message"] for event in self.session.progress.call_args_list]
+        self.assertIn("Waiting for TCP", messages[0])
+        self.assertIn("signed status", messages[-1])
+
+    def test_relay_and_radio_pacing(self):
+        """Keep the original retry windows for multi-hop TCP and non-TCP paths."""
+        for tcp, hops in ((True, 2), (False, 1)):
+            with self.subTest(tcp=tcp, hops=hops):
+                self.now = 0
+                self.sent.clear()
+                self.session.tcp = tcp
+                self.hops.return_value = hops
+                with self.assertRaises(TimeoutError):
+                    self.session.ask(b"\x03", 0x10, restarting=True)
+                self.assertEqual([at for at, _ in self.sent], [0, 15, 45, 105, 195])
+                self.assertEqual(self.now, 300)
+                self.session.router.announce.assert_not_called()
+
+    def test_direct_backoff_and_cancel(self):
+        """Bound polling, never repeat a write, and stop promptly when cancelled."""
+        with self.assertRaises(TimeoutError):
+            self.session.ask(b"\x03", 0x10, restarting=True)
+        expected = [*range(0, 60, 2), *range(60, 120, 5), *range(120, 300, 10)]
+        self.assertEqual(self.sent, [(at, b"\x03") for at in expected])
+        self.assertEqual(self.now, 300)
+        self.assertEqual(self.session.request_path.call_count, 4)
+        self.sent.clear()
+        self.session.arrived.wait.side_effect = lambda _: self.session.cancelled.set()
+        with self.assertRaises(InterruptedError):
+            self.session.ask(b"\x03", 0x10, restarting=True)
+        self.assertEqual(len(self.sent), 1)
+
+
 class Peer:
     """A minimal in-memory settings responder with an ephemeral LXMF address."""
 
@@ -195,6 +281,15 @@ class Peer:
                                   desired_method=LXMF.LXMessage.OPPORTUNISTIC)
         outgoing.pack()
         outgoing.send()
+        if data[0] == 9:
+            threading.Timer(1, self.disconnect).start()
+
+    @staticmethod
+    def disconnect():
+        """Simulate the board dropping its client after acknowledging a settings change."""
+        for interface in list(RNS.Transport.interfaces):
+            if getattr(interface, "parent_interface", None) and interface.online:
+                interface.socket.shutdown(socket.SHUT_RDWR)
 
 
 class LoopbackTests(unittest.TestCase):
@@ -318,7 +413,8 @@ class LoopbackTests(unittest.TestCase):
         self.assertEqual(pages[-2]["unsupported"], ["wifi"])
         trial = self.request("set", node=address, values={"name": "Updated"})
         self.assertEqual(trial[-1]["values"], {"name": "Updated"})
-        self.assertIn(3, [event.get("step") for event in trial])
+        self.assertEqual([event["step"] for event in trial if "step" in event], [0, 0, 1, 2, 3])
+        self.assertTrue(any("TCP connected" in event.get("message", "") for event in trial))
         self.client.stdin.close()
         self.assertEqual(self.client.wait(timeout=10), 0)
         for file in storage.rglob("*"):

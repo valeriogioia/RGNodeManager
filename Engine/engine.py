@@ -269,12 +269,85 @@ class Session:
             raise EngineError("The request does not fit in one LXMF packet.")
         message.send()
 
+    def _direct_tcp(self):
+        """Use fast checks only for the selected destination on a one-hop TCP path."""
+        if not self.tcp or RNS.Transport.hops_to(self.node.hash) != 1:
+            return None
+        interface = RNS.Transport.next_hop_interface(self.node.hash)
+        return interface if isinstance(interface, TCPClientInterface) else None
+
+    def _receive_until(self, started, deadline, expected, accepts, allow_cancel):
+        """Wake on a matching signed reply, cancellation or the next scheduled check."""
+        with self.arrived:
+            while True:
+                if self.cancelled.is_set() and not allow_cancel:
+                    raise InterruptedError
+                while self.replies:
+                    received, reply = self.replies.popleft()
+                    if received >= started and reply[0] == expected and (accepts is None or accepts(reply)):
+                        return reply
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    return None
+                self.arrived.wait(min(0.25, remaining))
+
+    def _restart_status(self, started, windows, accepts, allow_cancel):
+        """Poll only status, resuming immediately on TCP reconnect and pacing relayed requests."""
+        deadline = started
+        next_probe = started
+        last_socket = None
+        last_display = None
+        for attempt, seconds in enumerate(windows):
+            deadline += seconds
+            first = True
+            while (now := time.monotonic()) < deadline:
+                if self.cancelled.is_set() and not allow_cancel:
+                    raise InterruptedError
+                elapsed = int(now - started)
+                direct = self._direct_tcp()
+                if direct is None:
+                    state = "Waiting for a signed reply via Reticulum"
+                    send = first
+                elif not direct.online:
+                    state = "Waiting for TCP to reconnect"
+                    send = False
+                else:
+                    state = "TCP connected. Waiting for signed status"
+                    reconnected = direct.socket is not last_socket
+                    send = reconnected or now >= next_probe
+                    if reconnected:
+                        # The rebooted node may have lost its return path. Restrict this
+                        # announce to the selected TCP interface, including on multi-server setups.
+                        self.router.announce(self.local.hash, attached_interface=direct)
+                        self.last_announce = now
+                        last_socket = direct.socket
+                    next_interval = 2 if elapsed < 60 else 5 if elapsed < 120 else 10
+                    if send:
+                        next_probe = now + next_interval
+                if last_display != (state, elapsed):
+                    self.progress(message=f"{state} · {elapsed} s")
+                    last_display = (state, elapsed)
+                if first and attempt and (direct is None or direct.online):
+                    self.announce()
+                    self.request_path(self.node.hash)
+                if send:
+                    if self.cancelled.is_set() and not allow_cancel:
+                        raise InterruptedError
+                    self.transmit(bytes([protocol.REQUEST_STATUS]))
+                first = False
+                reply = self._receive_until(started, min(deadline, now + 0.25), protocol.STATUS, accepts, allow_cancel)
+                if reply is not None:
+                    return reply
+        raise TimeoutError
+
     def ask(self, data, expected, *, restarting=False, allow_cancel=False, accepts=None):
         """Retry the same request and ticket until a fresh, matching reply arrives."""
         started = time.monotonic()
         windows = REBOOT_WINDOWS if restarting else REPLY_WINDOWS
         if allow_cancel and self.cancelled.is_set():
             windows = (15,)
+        if restarting and expected == protocol.STATUS and data == bytes([protocol.REQUEST_STATUS]):
+            return self._restart_status(started, windows, accepts, allow_cancel)
         for attempt, seconds in enumerate(windows):
             if self.cancelled.is_set() and not allow_cancel:
                 raise InterruptedError
@@ -285,16 +358,9 @@ class Session:
             if self.cancelled.is_set() and not allow_cancel:
                 raise InterruptedError
             self.transmit(data)
-            deadline = time.monotonic() + seconds
-            with self.arrived:
-                while time.monotonic() < deadline:
-                    if self.cancelled.is_set() and not allow_cancel:
-                        raise InterruptedError
-                    while self.replies:
-                        received, reply = self.replies.popleft()
-                        if received >= started and reply[0] == expected and (accepts is None or accepts(reply)):
-                            return reply
-                    self.arrived.wait(min(0.25, deadline - time.monotonic()))
+            reply = self._receive_until(started, time.monotonic() + seconds, expected, accepts, allow_cancel)
+            if reply is not None:
+                return reply
         raise TimeoutError
 
 

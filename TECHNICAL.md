@@ -53,6 +53,12 @@ The second command submits the signed app to Apple, waits for a decision, attach
 - For a read, request an ordered list of field IDs, consume each returned prefix and request the remaining suffix. A missing reply leaves the completed pages intact. An unsupported field counts as checked. Cached data is unavailable for editing until refreshed.
 - A write starts with a status query. The engine submits the changed fields under a fresh ticket, waits for the matching trial, reads the changed fields back and confirms the same change ID. For credentials, the node exposes presence only. Cancellation during a trial requests rollback when possible. A lost final reply can leave the outcome unknown. Check the node before retrying.
 
+## Checking a restart
+
+Following a settings restart acknowledgement, the protocol allows five seconds for the board to begin its restart. The transport then waits up to 300 seconds for a fresh signed status. It checks the selected destination’s hop count and next-hop interface before each fast poll. Only a one-hop TCP client route qualifies. When a socket becomes available, the app announces its return address on that interface and requests status. Further polls use two-, five- and ten-second intervals as the wait grows. Other routes use the original 15, 30, 60, 90 and 105 second windows.
+
+The fast schedule is limited to the status query. Write and confirmation commands retain their ticket rules. See the [loopback measurements](CHANGELOG.md#restart-benchmark) and the [firmware settings protocol](https://github.com/lucamartinetti/RGNode/blob/v2.0.7/FIRMWARE_UPDATE.md#L549-L578).
+
 ## Local data
 
 The login Keychain holds the updater identity. An exported `.rgbackup` contains a version header, a 16-byte salt, a random nonce, the AES-GCM ciphertext and tag. PBKDF2-HMAC-SHA256 with 600,000 iterations derives a 256-bit key. A raw Reticulum identity has 64 bytes with no integrity metadata. Check its displayed address before completing restoration.

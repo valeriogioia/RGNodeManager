@@ -392,7 +392,7 @@ struct PanelView: View {
 
     private var sending: some View {
         VStack(alignment: .leading, spacing: 17) {
-            let steps = ["Sending changes", "Restarting node", "Checking settings", "Confirming settings"]
+            let steps = ["Sending changes", "Waiting for node", "Checking settings", "Confirming settings"]
             Heading(m.cancelling ? "Cancelling changes" : "Applying changes")
             Text(m.node.name).foregroundStyle(Color.pale).lineLimit(1)
             ForEach(steps.indices, id: \.self) { i in

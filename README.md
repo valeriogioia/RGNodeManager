@@ -6,7 +6,7 @@ RGNode Manager lets you read and change your radio node’s settings from a Mac.
 
 ## Download and install
 
-**[Download RGNode Manager 0.2.1 for Apple Silicon](https://github.com/valeriogioia/RGNodeManager/releases/download/v0.2.1/RGNode-Manager-0.2.1-macOS-arm64.zip)** · [Release notes and SHA-256 checksum](https://github.com/valeriogioia/RGNodeManager/releases/tag/v0.2.1)
+**[Download RGNode Manager 0.2.2 for Apple Silicon](https://github.com/valeriogioia/RGNodeManager/releases/download/v0.2.2/RGNode-Manager-0.2.2-macOS-arm64.zip)** · [Release notes and SHA-256 checksum](https://github.com/valeriogioia/RGNodeManager/releases/tag/v0.2.2)
 
 This preview runs on macOS 14 Sonoma or later. It includes Reticulum and LXMF. No separate installation or build is needed.
 
@@ -66,7 +66,7 @@ The first connection can take several minutes. The app requests the visible sect
 
 ![Review changes showing the spreading factor changing from SF8 to SF9 and transmit power from 12 to 14 dBm](docs/screenshots/Review.png)
 
-**Send via LXMF** starts a trial. Keep the app open while the board restarts. The app reads back the changes and confirms them if they match. If a change cuts the connection, the board normally restores the previous settings after 60 minutes. If confirmation times out, read again to check the result. Firmware update authorization and release keys can only be changed on the board.
+**Send via LXMF** starts a trial. Keep the app open while the board restarts. **Waiting for node** shows whether TCP is reconnecting or the app is waiting for signed status. On a direct TCP route, the app checks as soon as the connection returns. It reads back the changes and confirms them if they match. If a change cuts the connection, the board normally restores the previous settings after 60 minutes. If confirmation times out, read again to check the result. Firmware update authorization and release keys can only be changed on the board.
 
 ## Privacy and status
 
