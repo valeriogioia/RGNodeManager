@@ -24,11 +24,13 @@ Repeated setup reuses the same key and can restore its missing public file. It r
 
 ## Prepare a candidate
 
-Start on a clean `main` or `release/*` branch with the local tags up to date. Run commands from the repository root with Git, Python 3, Xcode and Swift 6 available. The examples below use 0.3.0.
+The `main` branch is protected. It accepts changes only through a pull request and rejects direct pushes, so prepare the candidate on a `release/*` branch. Start from a clean, current `main` with the local tags up to date. Run commands from the repository root with Git, Python 3, Xcode and Swift 6 available. The examples below use 0.3.0.
 
 ```sh
+git switch main
 git pull --ff-only
 git fetch origin --tags
+git switch -c release/0.3.0
 tools/release.py status
 tools/release.py prepare 0.3.0 --dry-run
 swift build
@@ -45,7 +47,7 @@ tools/release.py build --dry-run
 tools/release.py build
 ```
 
-Both commands accept `--no-commit` to leave the changes for manual review and commit. `--any-branch` bypasses the branch check. Neither command can replace a tagged version. To patch an older release, branch from its tag with a name such as `release/0.3`, prepare the next patch version, then bring the fix back to `main`.
+Both commands accept `--no-commit` to leave the changes for manual review and commit. The tool also accepts a local `main`, but commits made there cannot be pushed. `--any-branch` bypasses the branch check. Neither command can replace a tagged version. To patch an older release, branch from its tag with a name such as `release/0.3`, prepare the next patch version, then bring the fix back to `main` through a pull request.
 
 ## Verify the download
 
@@ -89,10 +91,11 @@ If the branch has advanced, use `tools/release.py tag --commit <tested-commit>`.
 
 The tool prints the commands for the next steps. Review the selected branch, tag, repository and file paths before running them.
 
-1. Push the branch and tag through the configured `origin` remote. If the branch has already been published, you can push just the tag.
-2. Save the notes from the tagged commit using `tools/release.py notes --commit v0.3.0`. Review the text and include installation details for this build.
-3. For the newest stable release, use the printed command with `--verify-tag --latest`. Attach all three files and keep their names unchanged. Wait for all uploads before publishing. If publishing an older maintenance build use `--latest=false`. For a preview use `--prerelease` in place of `--latest`. Preserve the repository visibility.
-4. Open [Latest](https://github.com/valeriogioia/RGNodeManager/releases/latest) and check the selected version. Download the [ZIP](https://github.com/valeriogioia/RGNodeManager/releases/latest/download/RGNode-Manager-macOS-arm64.zip), [checksum](https://github.com/valeriogioia/RGNodeManager/releases/latest/download/SHA256SUMS.txt) and [signature](https://github.com/valeriogioia/RGNodeManager/releases/latest/download/RGNode-Manager-macOS-arm64.zip.sig) into an empty directory. Use an authorized account for a private repository. Run `shasum -a 256 -c SHA256SUMS.txt` again and compare all three files with the original package.
-5. The [README](../README.md) and app use [GitHub’s permanent release links](https://docs.github.com/en/repositories/releasing-projects-on-github/linking-to-releases). No per-release edits are needed. Check for the banner from an older app once the release is public.
+1. Push the release branch and tag through the configured `origin` remote. If the branch has already been published, you can push just the tag.
+2. Open a pull request from the release branch against `main` and merge it with a merge commit. Squash and rebase merges create new commits and leave the tagged commit outside `main`.
+3. Save the notes from the tagged commit using `tools/release.py notes --commit v0.3.0`. Review the text and include installation details for this build.
+4. For the newest stable release, use the printed command with `--verify-tag --latest`. Attach all three files and keep their names unchanged. Wait for all uploads before publishing. If publishing an older maintenance build use `--latest=false`. For a preview use `--prerelease` in place of `--latest`. Preserve the repository visibility.
+5. Open [Latest](https://github.com/valeriogioia/RGNodeManager/releases/latest) and check the selected version. Download the [ZIP](https://github.com/valeriogioia/RGNodeManager/releases/latest/download/RGNode-Manager-macOS-arm64.zip), [checksum](https://github.com/valeriogioia/RGNodeManager/releases/latest/download/SHA256SUMS.txt) and [signature](https://github.com/valeriogioia/RGNodeManager/releases/latest/download/RGNode-Manager-macOS-arm64.zip.sig) into an empty directory. Use an authorized account for a private repository. Run `shasum -a 256 -c SHA256SUMS.txt` again and compare all three files with the original package.
+6. The [README](../README.md) and app use [GitHub’s permanent release links](https://docs.github.com/en/repositories/releasing-projects-on-github/linking-to-releases). No per-release edits are needed. Check for the banner from an older app once the release is public.
 
 Keep generated packages, certificates, credentials, private identities, keys and test profiles outside Git.
