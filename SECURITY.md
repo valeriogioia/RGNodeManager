@@ -43,3 +43,13 @@ Out of scope here:
 Each release publishes `SHA256SUMS.txt` next to the app ZIP. Download both into an empty directory and run `shasum -a 256 -c SHA256SUMS.txt`.
 
 Builds are ad hoc signed and have not been notarized by Apple, so macOS cannot confirm the developer. The [README](README.md#download-and-install) explains the first launch. In-app updates are checked against the Ed25519 update key pinned in the installed app. See [TECHNICAL.md](TECHNICAL.md) for details.
+
+## Firmware release public key
+
+The maintainer signs RGNode firmware bundles with a dedicated Ed25519 release key. Its public half is in [docs/RGNode-release.pub](docs/RGNode-release.pub) as 64 lowercase hexadecimal digits, the same format as **Copy public key** in the app and **Release key 1** in RGNode Setup.
+
+```text
+a4258bc58d8e4ccb079c1400dc1c971edb055784ccc0ea9e4de33cfde61b7cbf
+```
+
+This key is separate from the LXMF identity and from the app update key. The private half stays offline in an encrypted backup and is never stored in this repository.
