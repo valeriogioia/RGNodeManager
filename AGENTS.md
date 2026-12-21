@@ -50,8 +50,10 @@ Human contributors: see [CONTRIBUTING.md](CONTRIBUTING.md) for the contributor-f
 - The footer is optional and can include issue references, co-authors, or breaking changes.
 
 ## Design
-- Follow the design system and mockups in `design/` (start with `design/README.md`) for every screen and component. Reuse the SwiftUI components in `Sources/RGNodeManager/Kit.swift`.
-- When a screen has no mockup, build it from the same system and say so in the change description.
+- Start with [the design system](design/DesignSystem.md), [the catalog](design/RGNodeManager-macOS.html) and [the original boards](design/README.md). Apply the [contributor design rules](CONTRIBUTING.md#design-and-interaction) to all UI and UX changes. Explorations are proposals until approved.
+- Reuse `Sources/RGNodeManager/Kit.swift`, named color roles, adaptive sizing and existing feature views. Do not copy, redraw or locally restyle existing components. When a screen has no mockup, name the closest reference and the components reused in the change description.
+- A new component or variant requires concrete examples of the gap, a shared implementation, matching design guide and catalog updates, and a native example. Commit the design reference separately with `docs (design): ...`.
+- For interface changes provide synthetic screenshots and report checks at minimum, default and roomy sizes, including keyboard navigation, VoiceOver, Reduce Motion and relevant failure states. Report any checks that could not be completed.
 - The designer edits `design/` directly, so files there may be new or changed without a commit. Before UI work, check `git status design/` and re-read what changed. Commit the designer's changes on their own (`docs (design): ...`), never mixed with code, and never edit or revert the designer's files.
 
 ## Coding Style

@@ -1,0 +1,116 @@
+# RGNode Manager design system
+
+[Interactive catalog](RGNodeManager-macOS.html) · [SwiftUI kit](../Sources/RGNodeManager/Kit.swift) · [Screen library](#screen-library) · [Contributor rules](../CONTRIBUTING.md#design-and-interaction)
+
+Open **RGNodeManager-macOS.html** in a browser from a local checkout. It works offline. Press `/` to find a component or screen, Return to open a match and Escape to clear the filter or close an enlarged image. Copy examples and color values directly from the catalog. On GitHub, use this page to review the same rules and native examples.
+
+The [original boards](README.md) establish the visual direction. This guide specifies the current interactions and links to the views that implement them. Some early screenshots predate the node switcher and Settings gear. Use the current SwiftUI source for control APIs, labels and availability. Keep explorations separate until approved.
+
+## Start with the task
+
+| What the user needs | Reuse | Preserve |
+| --- | --- | --- |
+| Take the next step | `Action` with `TapStyle.Kind.primary` | One clear next decision. Show why it is unavailable. |
+| Test a server or repeat a read | `Action` with `.outline`, `TestIndicator` or `ReadHeader` | A TCP test measures server reachability. Only a reply verifies the board route. |
+| Copy an address | `AddressRow` and `IconTap` | Compact display is allowed. Copy and announce the full public value. |
+| Edit a local value | `Caption`, `Entry`, `Note` | Keep a visible label, a useful accessibility label and a correction near the input. |
+| Add a node setting | [`Field` and `Block`](../Sources/RGNodeManager/Settings.swift) with [`BlockView` and `EditorField`](../Sources/RGNodeManager/Editor.swift) | Use the schema for validation, grouping and encoded size. Keep the model’s availability and draft logic. |
+| Navigate or choose a node | `SideRow`, [`SavedNodeMenuItems` and `SavedNodeList`](../Sources/RGNodeManager/SavedNodes.swift) | Honor unsaved changes and active operations. Preserve a route back without saving a connection. |
+| Group or separate content | `Heading`, `Band`, `Line`, `RailLine` | Use a heading for the page and bands for sections. Keep reading order and accessible headings. |
+| Show a measurement | [`TelemetryChart` and `TelemetryChoice`](../Sources/RGNodeManager/TelemetryChart.swift) | Keep the unit, sampling time, selected node and missing data explicit. |
+
+### Actions
+
+![Native controls for review, read, add, copy, discard and returning to the editor](kit/Actions.png)
+
+Use primary coral for the decision that advances the current task. An outlined command acts on the current context. Use `.link` for lighter actions such as **Add node**, `.muted` for **Discard**, and `.dark` on a light band such as **Test all**. Use `IconTap` for a familiar action with a clear hint. For a menu or custom button label, reuse `TapStyle`. Keep hover, pressed, disabled and Reduce Motion behavior in the shared style.
+
+```swift
+Action("Review changes", "", .primary, 39) {
+    m.panel = .review
+}
+.disabled(!m.readyToSend || m.connecting)
+.keyboardShortcut("s")
+```
+
+The example assumes the editor’s `Manager` environment object. ⌘S opens review. Sending needs a separate **Send via LXMF** decision. macOS owns standard alerts, file panels, menus and Settings shortcuts.
+
+### Fields
+
+![Native LoRa block with a changed value, cached field, invalid TX Power and unsupported field](kit/Fields.png)
+
+For a local text field use `Entry(title:text:)`. Supply `options` for the menu variant, `mono` for addresses or `secret` for protected input. For board fields, let `EditorField` supply these choices. It keeps remote data, drafts, saved secrets and the current read separate.
+
+| State | Visible treatment | Interaction |
+| --- | --- | --- |
+| Waiting / missing | **Waiting for reply…** or **Not received** | Leave space for the reply. Never guess a default. |
+| Cached | **Cached** and reduced opacity | Keep the last value read-only until verified. |
+| Unsupported | **Unavailable on this node** | Exclude it from editing and sending. |
+| Focused | Cyan edge | Retain keyboard focus through validation. |
+| Changed | Coral edge and section dot | Preserve the draft during partial reads and retries. |
+| Invalid | Amber edge and explanation | This takes priority over changed and focused borders. Block review until corrected. |
+| Saved secret | Protected blank input and explicit clear option | Review says **Saved**, **Empty**, **Updated** or **Clear saved value**. Never display either password. |
+
+### Navigation and feedback
+
+![Setup selection and node sidebar states with an abbreviated sample address](kit/Navigation.png)
+
+Selection has a leading bar. A check indicates a completed setup step, a clock indicates missing fields and a dot means edits. Keep these states independent. Preserve the active node when switching sections. Show the friendly name and the address where a mistaken destination matters.
+
+![TCP test outcomes and an incomplete settings read with a retry action](kit/Status.png)
+
+Use an indeterminate indicator for discovery. Use counts or measured progress only when a total exists. During a partial read, let the user retry just the missing fields. Keep drafts on verified fields. Use [`Manager.canNavigate`, `problem` and `readyToSend`](../Sources/RGNodeManager/Model.swift) to gate commands consistently in menus, buttons and shortcuts.
+
+Keep **Sending changes → Waiting for node → Checking settings → Confirming settings** visible as distinct stages. A disconnect during restart may be expected. Show **Settings confirmed** only after confirmation. If the result is unknown, show **Changes unconfirmed** and a way to read again.
+
+## Visual roles
+
+Use the [named SwiftUI colors](../Sources/RGNodeManager/Kit.swift) in app code. The values below support comparison with design files. The app uses one dark appearance.
+
+| Role | SwiftUI | sRGB |
+| --- | --- | --- |
+| Canvas and sidebar | `.base`, `.sidebar` | `#19192F`, `#15152A` |
+| Primary and secondary text | `.white`, `.pale` | `#FFFFFF`, `#C2C5E1` |
+| Input background and edge | `.navy`, `.border` | `#11223D`, `#275783` |
+| Section strip and separator | `.strip`, `.fine` | `#E2E3EA`, `#444966` |
+| Primary action, selection, edits | `.coral` | `#F14161` |
+| Links, addresses, focus, progress | `.ice` | `#70D7FF` |
+| Success and warning | `.ok`, `.amber` | `#81ED9C`, `#FFC362` |
+
+Use `TelemetryPalette` and `telemetryInset()` for charts and measurements. Keep chart accents local to telemetry. Use the [mast artwork](../Art/Mast.png) and radio symbols such as `antenna.radiowaves.left.and.right`. Avoid satellite imagery. Decorative artwork is hidden from VoiceOver and ignores pointer events.
+
+### Type and dimensions
+
+Use the macOS system font. `Heading` uses bold 31/37 pt, `Band` bold 19/22 pt, `Caption` medium 14/17 pt and `Entry` regular 15/17 pt in standard/roomy layouts. `Note` uses 14 pt. Use monospaced text for addresses and monospaced digits for changing counts. Preserve meaningful labels when space is tight.
+
+| Content size in points | Header | Band | Entry | SideRow | Gap between rows / blocks | Native example |
+| --- | ---: | ---: | ---: | ---: | ---: | --- |
+| Minimum 940 × 620 | 60 | 37 | 34 | 31 | 8 / 12 | [Short](kit/SizesShort.png) |
+| Default 1120 × 710 | 60 | 43 | 38 | 36 | 12 / 22 | [Default](kit/SizesDefault.png) |
+| Roomy example 1280 × 860 | 70 | 50 | 45 | 44 | 19 / 30 | [Roomy](kit/SizesRoomy.png) |
+
+Read `@Environment(\.managerSize)` in the main content area. Short means height below 680 pt. Roomy needs width ≥ 1220 and height ≥ 790 pt. Use `size.railWidth` for the sidebar, 24.8% of content width bounded to 262–346 pt. Keep the node editor’s 28 pt horizontal inset, 16 pt column gap, 6 pt label gap and scrollable middle. Use the existing 520 pt node sheets and 540 pt app Settings layout for those contexts. Preserve the footer at minimum size, including while a banner is visible.
+
+## Screen library
+
+| Reference | Implementation | What to keep |
+| --- | --- | --- |
+| [First launch](../docs/screenshots/Identity.png) | [Welcome](../Sources/RGNodeManager/Shell.swift) | Offer creation or recovery and storage for the identity shared by every node. |
+| [Local identity](../docs/screenshots/ReleaseKey.png) | [IdentityDetails](../Sources/RGNodeManager/IdentityDetails.swift) | **Updater 1** is the Mac’s LXMF address. **Release key 1** is the public firmware key. Keep backup and recovery actions available. |
+| [Reticulum Connection](../docs/screenshots/Connection.png) | [Connections](../Sources/RGNodeManager/Connections.swift) | TCP servers, Local instance and LoRa USB share one saved link. Test without saving. Warn before discarding a connection draft. |
+| [Add node](../docs/screenshots/Add.png) | [NodeDetailsFields](../Sources/RGNodeManager/NodeDetails.swift) | Ask for **Telemetry Address (LXMF)** only. Never ask for Node Hash. **Friendly name** is local and optional. |
+| [Node settings](../docs/screenshots/LoRa.png) | [SettingsView](../Sources/RGNodeManager/Editor.swift) | Separate the name on the board from its local label. Preserve the 268-byte limit, status, draft and destination. |
+| [Review](../docs/screenshots/Review.png) | [PanelView](../Sources/RGNodeManager/Editor.swift) | Compare before and after, explain the restart, offer **Keep editing** and protect active operations. |
+| [Telemetry](../docs/screenshots/Telemetry.png) | [TelemetryPanel](../Sources/RGNodeManager/TelemetryPanel.swift) | Keep the previous successful reading while waiting. Missing measurements leave gaps. Export the selected node’s history. |
+| [Board firmware](../docs/screenshots/Firmware.png) | [FirmwarePanel](../Sources/RGNodeManager/FirmwarePanel.swift) | Check the target, require confirmation and retain safe stop and quit behavior. |
+| [App Settings](kit/AppSettings.png) | [AppSettings](../Sources/RGNodeManager/AppSettings.swift) | A daily check offers a download. Confirm, show progress, allow cancellation and apply at next launch. |
+
+**Exploration.** The [Settings proposal](RGNodeManager-macOS.html#proposal) groups General, Local identity and Connection in one window after setup. It illustrates an alternative navigation model with current SwiftUI views. The shipping navigation remains the reference for implementation.
+
+## Reviewing changes
+
+- Use plain English and specific verbs. Say whether a change affects this Mac, all saved nodes or the selected board. Use Reticulum for the network and LXMF for the exchange and delivery address.
+- Keep keyboard access, visible focus, menu shortcuts and safe cancellation. Test Tab and Shift-Tab order, Return, Escape and the relevant ⌘ shortcuts. Avoid assigning the default action to a destructive choice.
+- With VoiceOver, check headings, accessible control names, selected states, progress and errors. Pair color with text or a recognizable symbol. Check Reduce Motion, Increase Contrast and larger text. Keep errors readable without hover.
+- Include synthetic screenshots of changed states. Exclude real addresses, network names, coordinates, keys, passphrases, profiles and account information.
+- When a variant is needed, follow the [contribution workflow](../CONTRIBUTING.md#design-and-interaction). [Regenerate native examples](../TECHNICAL.md#design-reference) after changing a documented component.

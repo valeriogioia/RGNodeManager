@@ -109,6 +109,10 @@ This is an independent, early release. Automated tests cover signed LXMF exchang
 
 With Xcode and Swift 6 installed, run `tools/build.sh`. Find the self-contained app and ZIP in `dist/`. Development builds are ad hoc signed. See [build, test and distribution details](TECHNICAL.md) for the Developer ID signing and notarization workflow.
 
+## Contributing
+
+Start with the [contributor guide](CONTRIBUTING.md) and [macOS design system](design/DesignSystem.md). In a local checkout, open [the interactive catalog](design/RGNodeManager-macOS.html) to compare native controls, browse screens and check a change before review.
+
 ## License
 
 The [MIT License](LICENSE) covers RGNode Manager’s original code. The macOS app includes third-party components under their own licenses. [Reticulum](tools/licenses/Reticulum.txt) and [LXMF](tools/licenses/LXMF.txt) have additional use restrictions. RGNode firmware runs separately on your board.

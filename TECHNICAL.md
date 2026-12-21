@@ -25,6 +25,20 @@ swift test
 
 `tools/gen_vectors.py` prints the deterministic `SAMPLE`, `FIRMWARE` and `TELEMETRY` fixtures for the protocol, firmware and telemetry tests. It uses synthetic counters and independent byte layouts. For a protocol change, compare the generated frames with the [RGNode wire specification](https://github.com/lucamartinetti/RGNode/blob/main/FIRMWARE_UPDATE.md) and update the fixture. The Python integration suite starts isolated Reticulum processes on loopback with fresh keys. Only the test peers reduce the work factor of their announces. Physical radio behavior, propagation delays, Keychain prompts and firmware rollback on an actual device require separate checks.
 
+## Design reference
+
+Open [the macOS catalog](design/RGNodeManager-macOS.html) from a checkout to view the committed examples offline. [The design system](design/DesignSystem.md) describes the expected behavior and maps each screen to its source.
+
+To refresh the native examples, run the following command at the repository root in a logged-in macOS desktop session with Xcode, Swift 6 and Apple Silicon.
+
+```sh
+design/kit/render.sh
+```
+
+The script compiles the app views with [Render.swift](design/kit/Render.swift) as the temporary entry point, excluding `App.swift`. The renderer uses synthetic data, isolated preferences and offline update services. It overwrites ten 2× PNG files in `design/kit/` and removes the temporary binary on exit. It leaves the installed app, saved profile, original mockups and product screenshots alone.
+
+After changing a shared component, inspect the native images at all three window sizes and check the matching state in the HTML. Review `git diff --stat -- design/` and include only intended changes. System fonts and rendering can vary by OS. Update [the catalog data](design/catalog.js) and [styles](design/catalog.css) when a documented role, measurement or screen changes. Keep references relative and test the catalog without a network connection.
+
 ## Manager releases
 
 Use [the release guide](docs/releasing.md) for the maintainer workflow. `tools/Info.plist` is the single source for the version and build in the app. No command in the release tool pushes changes or uploads files.

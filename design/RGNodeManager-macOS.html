@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
+  <title>Design system · RGNode Manager</title>
+  <link rel="icon" href="../Art/Icon.png">
+  <link rel="stylesheet" href="catalog.css">
+  <script defer src="catalog.js"></script>
+</head>
+<body>
+  <a class="skip" href="#content">Skip to content</a>
+  <div class="shell">
+    <aside id="rail">
+      <div class="brand">
+        <a href="#design-system"><img src="../Art/Icon.png" alt="" width="42" height="42">
+          <span><b>RGNode</b> Manager<small>Design reference</small></span></a>
+        <button id="browse" aria-controls="directory" aria-expanded="false">Browse</button>
+      </div>
+      <div id="directory">
+        <label class="filter">
+          <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="M15 15l6 6"/></svg>
+          <input type="search" id="search" aria-label="Filter the catalog" placeholder="Find controls or screens" autocomplete="off">
+          <kbd>/</kbd>
+        </label>
+        <nav id="links" aria-label="Design reference"></nav>
+        <p id="empty" hidden>No matches. Try “Entry” or “Telemetry”.</p>
+        <a class="external" href="../Sources/RGNodeManager/Kit.swift">Open Kit.swift <span aria-hidden="true">↗</span></a>
+      </div>
+    </aside>
+    <main id="content" tabindex="-1">
+      <noscript>Enable JavaScript for the interactive catalog or open the <a href="DesignSystem.md">written design guide</a>.</noscript>
+    </main>
+  </div>
+  <dialog id="zoom" aria-labelledby="picture-title">
+    <div><strong id="picture-title"></strong><button id="close">Close <kbd>esc</kbd></button></div>
+    <img id="picture" alt="">
+  </dialog>
+  <div role="status" id="announcement"></div>
+</body>
+</html>
