@@ -1,7 +1,6 @@
-import Darwin
 import Foundation
 
-/// Apply the same decoded byte limit and progress reporting to both transports.
+/// Bound each response and report progress as the download arrives.
 private struct AppUpdateBuffer {
     let request: AppUpdateRequest
     let progress: (@Sendable (Double) -> Void)?
@@ -26,7 +25,7 @@ private struct AppUpdateBuffer {
     }
 }
 
-/// Both transports use the same fixed API paths. No URL from the release payload is requested.
+/// Use fixed GitHub API paths for the public catalog and release assets.
 enum AppUpdateRequest: Sendable, Equatable {
     case catalog
     case asset(id: Int, size: Int)
@@ -49,13 +48,6 @@ enum AppUpdateRequest: Sendable, Equatable {
     var accept: String { assetID == nil ? "application/vnd.github+json" : "application/octet-stream" }
     var timeout: Int { limit > 262_144 ? 300 : 30 }
 
-    /// Use the installed GitHub CLI exclusively when the user opted into private repository access.
-    func read(privateAccess: Bool, progress: (@Sendable (Double) -> Void)? = nil) async throws -> Data {
-        try Task.checkCancellation()
-        if privateAccess { return try await readWithCLI(progress: progress) }
-        return try await readAnonymously(progress: progress)
-    }
-
     /// Permit one redirect from an asset API request to this repository's GitHub release storage.
     func allowsRedirect(from source: URL?, to target: URL) -> Bool {
         guard assetID != nil, source == url,
@@ -70,8 +62,10 @@ enum AppUpdateRequest: Sendable, Equatable {
     }
 
     /// Use a fresh ephemeral session without cookies, credential storage, caches or authorization headers.
-    func readAnonymously(progress: (@Sendable (Double) -> Void)?,
-                         configuration: URLSessionConfiguration = .ephemeral) async throws -> Data {
+    func read(progress: (@Sendable (Double) -> Void)? = nil,
+              configuration: URLSessionConfiguration = .ephemeral) async throws -> Data {
+        try Task.checkCancellation()
+        configuration.httpAdditionalHeaders = nil
         configuration.httpCookieStorage = nil
         configuration.httpShouldSetCookies = false
         configuration.urlCredentialStorage = nil
@@ -91,76 +85,6 @@ enum AppUpdateRequest: Sendable, Equatable {
             return data
         }
         throw CancellationError()
-    }
-
-    /// Let gh use its own saved login. Never ask it for a token or inherit shell credentials.
-    private func readWithCLI(progress: (@Sendable (Double) -> Void)?) async throws -> Data {
-        let paths = ["/opt/homebrew/bin/gh", "/usr/local/bin/gh"]
-        guard let path = paths.first(where: { FileManager.default.isExecutableFile(atPath: $0) })
-        else { throw URLError(.userAuthenticationRequired) }
-        let child = Process()
-        child.executableURL = URL(filePath: path)
-        child.arguments = ["api", "--hostname", "github.com", "--method", "GET", "-H", "Accept: " + accept, url.path]
-        child.currentDirectoryURL = URL(filePath: "/")
-        child.environment = [
-            "HOME": FileManager.default.homeDirectoryForCurrentUser.path,
-            "PATH": "/usr/bin:/bin:/usr/sbin:/sbin",
-            "GH_PROMPT_DISABLED": "1", "GH_NO_UPDATE_NOTIFIER": "1", "GH_NO_EXTENSION_UPDATE_NOTIFIER": "1",
-        ]
-        return try await collect(child, timeout: .seconds(timeout), progress: progress)
-    }
-
-    /// Drain nonblocking stdout on the cooperative executor. Bound the wait for termination on errors and cancellation.
-    func collect(_ child: Process, timeout: Duration, progress: (@Sendable (Double) -> Void)?) async throws -> Data {
-        try Task.checkCancellation()
-        let pipe = Pipe()
-        child.standardInput = FileHandle.nullDevice
-        child.standardOutput = pipe
-        child.standardError = FileHandle.nullDevice
-        let reader = pipe.fileHandleForReading
-        defer { try? reader.close() }
-        let fd = reader.fileDescriptor
-        guard fcntl(fd, F_SETFL, O_NONBLOCK) != -1 else { throw URLError(.cannotOpenFile) }
-        let deadline = ContinuousClock.now.advanced(by: timeout)
-        do { try child.run() } catch { throw URLError(.cannotOpenFile) }
-        var buffer = AppUpdateBuffer(request: self, progress: progress)
-        do {
-            var chunk = [UInt8](repeating: 0, count: 65_536)
-            var ended = false
-            while !ended || child.isRunning {
-                try Task.checkCancellation()
-                guard ContinuousClock.now < deadline else { throw URLError(.timedOut) }
-                if !ended {
-                    let count = Darwin.read(fd, &chunk, chunk.count)
-                    if count > 0 {
-                        try buffer.append(Data(chunk.prefix(count)))
-                        continue
-                    }
-                    if count == 0 { ended = true }
-                    else if errno != EAGAIN && errno != EINTR { throw URLError(.cannotDecodeContentData) }
-                }
-                if !ended || child.isRunning { try await Task.sleep(for: .milliseconds(5)) }
-            }
-            try Task.checkCancellation()
-        } catch {
-            // A cancelled task cannot sleep. Allow Foundation to reap the child on a fresh task,
-            // without entering waitUntilExit's unbounded run loop on a cooperative thread.
-            let pid = child.processIdentifier
-            if pid > 0 && child.isRunning {
-                kill(pid, SIGKILL)
-                await Task.detached {
-                    let limit = ContinuousClock.now.advanced(by: .seconds(2))
-                    while child.isRunning && ContinuousClock.now < limit {
-                        try? await Task.sleep(for: .milliseconds(5))
-                    }
-                }.value
-            }
-            throw error
-        }
-        guard child.terminationReason == .exit, child.terminationStatus == 0 else {
-            throw URLError(.userAuthenticationRequired)
-        }
-        return try buffer.complete()
     }
 }
 

@@ -55,7 +55,7 @@ tools/release.py tag                   # optionally select a tested commit with 
 tools/release.py notes --commit v0.3.0
 ```
 
-The app checks the [latest stable GitHub release](https://docs.github.com/en/rest/releases/releases#get-the-latest-release) once per 24 hours when enabled. Manual checks bypass that schedule. UserDefaults stores the last check time and both switches. Anonymous requests use an ephemeral URLSession. With explicit local opt-in, the app runs a signed-in GitHub CLI for fixed, read-only release API paths. It never requests a token. The firmware catalog continues to use its own anonymous requests.
+The app checks the [latest stable GitHub release](https://docs.github.com/en/rest/releases/releases#get-the-latest-release) once per 24 hours when enabled. Manual checks bypass that schedule. UserDefaults stores the daily check preference and the last check time. All app update checks and downloads use anonymous HTTPS requests through an ephemeral URLSession with cookies and credential storage disabled. The firmware catalog uses its own anonymous requests.
 
 Only a newer three-part version can be offered. Older releases with just the Apple Silicon ZIP and SHA-256 file remain browser-only. In-app downloads require confirmation, a public verification key in the running bundle and three exact assets selected by ID. The app checks the ZIP size, SHA-256 and detached Ed25519 signature before extraction. See [the release guide](docs/releasing.md) for the signed bytes, asset names and publisher setup. The publisher key is separate from the LXMF identity and board firmware keys.
 

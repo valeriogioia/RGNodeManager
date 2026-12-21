@@ -5,8 +5,8 @@ import SwiftUI
 struct AppUpdateServices: Sendable {
     typealias Payload = (archive: Data, checksum: String, signature: Data)
     let configured: Bool
-    let latest: @Sendable (String, Bool) async throws -> AppRelease?
-    let download: @Sendable (AppRelease, Bool, @escaping @Sendable (Double) -> Void) async throws -> Payload
+    let latest: @Sendable (String) async throws -> AppRelease?
+    let download: @Sendable (AppRelease, @escaping @Sendable (Double) -> Void) async throws -> Payload
     let stage: @Sendable (AppRelease, Payload) throws -> Void
     let discard: @Sendable () throws -> Void
 
@@ -14,8 +14,8 @@ struct AppUpdateServices: Sendable {
         let installer = UpdateInstaller.live
         return AppUpdateServices(
             configured: installer.configured,
-            latest: { try await AppRelease.latestRelease(installed: $0, privateAccess: $1) },
-            download: { try await $0.fetch(privateAccess: $1, progress: $2) },
+            latest: { try await AppRelease.latestRelease(installed: $0) },
+            download: { try await $0.fetch(progress: $1) },
             stage: { release, payload in
                 try installer.stage(archive: payload.archive, tag: release.tag,
                                     checksum: payload.checksum, signature: payload.signature)
@@ -33,7 +33,6 @@ struct AppUpdateServices: Sendable {
     }
 
     static let automaticKey = "automaticAppUpdates"
-    static let privateKey = "privateAppReleaseAccess"
     static let checkedKey = "lastAppUpdateCheck"
     static let checkInterval: TimeInterval = 86_400
 
@@ -41,16 +40,6 @@ struct AppUpdateServices: Sendable {
         didSet {
             defaults.set(automatic, forKey: Self.automaticKey)
             if !automatic && !transferActive && !ready { bannerVisible = false }
-        }
-    }
-    @Published var privateAccess: Bool {
-        didSet {
-            defaults.set(privateAccess, forKey: Self.privateKey)
-            guard privateAccess != oldValue, canCheck else { return }
-            phase = .idle
-            bannerVisible = false
-            lastCheck = nil
-            defaults.removeObject(forKey: Self.checkedKey)
         }
     }
 
@@ -79,7 +68,7 @@ struct AppUpdateServices: Sendable {
     }
     var canCheck: Bool { !checking && !transferActive && !ready }
 
-    /// Retain the previous daily-check preference. Private repository access always requires opt-in.
+    /// Retain the daily check preference and schedule when upgrading from earlier builds.
     init(defaults: UserDefaults = .standard, services: AppUpdateServices = .live,
          installed: String = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "",
          launchNotice: String? = nil) {
@@ -87,7 +76,7 @@ struct AppUpdateServices: Sendable {
         self.services = services
         self.installed = installed
         automatic = defaults.object(forKey: Self.automaticKey) as? Bool ?? true
-        privateAccess = defaults.bool(forKey: Self.privateKey)
+        defaults.removeObject(forKey: "privateAppReleaseAccess")
         let previous = defaults.double(forKey: Self.checkedKey)
         if previous.isFinite && previous > 0 { lastCheck = Date(timeIntervalSince1970: previous) }
         if let launchNotice {
@@ -120,16 +109,15 @@ struct AppUpdateServices: Sendable {
         guard canCheck, manual || (automatic && delay(at: .now) == 0), !Task.isCancelled else { return }
         checking = true
         defer { checking = false }
-        let access = privateAccess
         let result: Phase
         do {
-            if let release = try await services.latest(installed, access) {
+            if let release = try await services.latest(installed) {
                 result = .available(release)
             } else {
                 result = .current
             }
         } catch { result = .unavailable }
-        guard !Task.isCancelled, (manual || automatic), access == privateAccess else { return }
+        guard !Task.isCancelled, manual || automatic else { return }
         let completed = Date()
         lastCheck = completed
         defaults.set(completed.timeIntervalSince1970, forKey: Self.checkedKey)
@@ -155,7 +143,6 @@ struct AppUpdateServices: Sendable {
         }
         let token = UUID()
         operation = token
-        let access = privateAccess
         progress = 0
         bannerVisible = true
         phase = .downloading(release)
@@ -163,7 +150,7 @@ struct AppUpdateServices: Sendable {
             defer { if operation == token { transfer = nil } }
             do {
                 try Task.checkCancellation()
-                let payload = try await services.download(release, access) { [weak self] value in
+                let payload = try await services.download(release) { [weak self] value in
                     Task { @MainActor in
                         guard let self, self.operation == token, self.phase == .downloading(release),
                               value.isFinite, value > self.progress else { return }

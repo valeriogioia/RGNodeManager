@@ -36,8 +36,8 @@ struct AppRelease: Sendable, Equatable {
     }
 
     /// Check only the app's latest stable release, independently of any connected node.
-    static func latestRelease(installed: String, privateAccess: Bool) async throws -> AppRelease? {
-        let data = try await AppUpdateRequest.catalog.read(privateAccess: privateAccess)
+    static func latestRelease(installed: String) async throws -> AppRelease? {
+        let data = try await AppUpdateRequest.catalog.read()
         try Task.checkCancellation()
         return try select(data, installed: installed)
     }
@@ -91,11 +91,11 @@ struct AppRelease: Sendable, Equatable {
     }
 
     /// Validate both small files first, then transfer exactly the selected ZIP for signature verification.
-    func fetch(privateAccess: Bool, progress: @escaping @Sendable (Double) -> Void) async throws
+    func fetch(progress: @escaping @Sendable (Double) -> Void) async throws
         -> (archive: Data, checksum: String, signature: Data) {
-        try await fetch { request in
-            try await request.read(privateAccess: privateAccess, progress: request.assetID == archiveID ? progress : nil)
-        }
+        try await fetch(using: { request in
+            try await request.read(progress: request.assetID == archiveID ? progress : nil)
+        })
     }
 
     /// Bind the SHA-256 line and canonical Base64 signature to a complete download from the same release.

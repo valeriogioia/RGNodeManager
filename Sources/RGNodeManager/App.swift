@@ -84,7 +84,7 @@ struct ManagerApp: App {
             }
                 .environment(\.managerSettings, settings)
                 .task { await model.scheduleTelemetry() }
-                .task(id: [updates.automatic, updates.privateAccess]) { await updates.monitor() }
+                .task(id: updates.automatic) { await updates.monitor() }
                 .frame(minWidth: 940, minHeight: 620)
                 .preferredColorScheme(.dark)
                 .onAppear {
