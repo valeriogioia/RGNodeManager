@@ -1,5 +1,23 @@
 # Changelog
 
+## Unreleased
+
+### Firmware updates for Heltec V4 and V4 R8
+
+Choose **Firmware update…** on a saved node to compare the installed image with the latest stable RGNode release. On a direct TCP connection, Manager can sign and send a firmware difference over LXMF, resume an interrupted transfer and verify the restarted node. The board rolls back an unconfirmed trial after 15 minutes. This feature has been tested with a simulated board.
+
+### Optional signing key in Keychain
+
+Choose **Save signing key in Keychain on this Mac** when generating or unlocking an encrypted release key. Future updates can use the matching key without requesting the backup and passphrase again. You can remove the saved key from **Local identity**.
+
+### App updates and releases
+
+Check for newer versions of Manager from the app menu. Automatic checks run daily and can be turned off. The download link now follows the latest GitHub release. The new release tool prepares version numbers, notes, tags, checked Apple Silicon archives and SHA-256 checksums.
+
+### Offline licenses
+
+Open **About RGNode Manager** to read the included third-party notices and licenses.
+
 ## 0.2.2
 
 - **Faster checks after a settings restart.** On a one-hop TCP route, Manager asks for signed status when the connection returns. It checks every two seconds for the first minute, then every five seconds for the second minute and every ten seconds thereafter. Radio and relayed routes retain the previous retry schedule. Settings still require a matching trial, readback and confirmation.

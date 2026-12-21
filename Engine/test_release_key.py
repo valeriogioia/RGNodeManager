@@ -41,6 +41,22 @@ class ReleaseKeyTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             release_key.process(request | {"password": os.urandom(20).hex()})
 
+    def test_signing_opt_in(self):
+        """Only explicit boolean opt-in permits offline signing on creation or import."""
+        request = dict(operation="generate", password=self.password, forSigning=True)
+        created = release_key.process(request)
+        seed = base64.b64decode(created["seed"], validate=True)
+        signer = ed25519.Ed25519PrivateKey.from_private_bytes(seed)
+        self.assertEqual(signer.public_key().public_bytes_raw().hex(), created["publicKey"])
+        restore = dict(operation="restore", password=self.password, backup=created["backup"])
+        for value in (False, None, "true", 1):
+            self.assertNotIn("seed", release_key.process(restore | {"forSigning": value}))
+        restored = release_key.process(restore | {"forSigning": True})
+        self.assertEqual(set(restored), {"seed", "publicKey"})
+        self.assertEqual(restored["seed"], created["seed"])
+        with self.assertRaises(ValueError):
+            release_key.process(restore | {"forSigning": True, "password": os.urandom(20).hex()})
+
     def test_reject_other_material(self):
         """Require one encrypted signing key and reject password-free or invalid input."""
         for algo in (serialization.NoEncryption(), serialization.BestAvailableEncryption(self.password.encode())):

@@ -10,6 +10,13 @@ struct EngineCommand: Encodable, Sendable {
     var storage: String?
     var link: LinkConfig?
     var node: String?
+    var board: String?
+    var tag: String?
+    var sourceDigest: String?
+    var targetDigest: String?
+    var sequence: UInt32?
+    var publicKey: Data?
+    var signature: Data?
     var keys: [String]?
     var values: [String: String]?
 }
@@ -22,6 +29,9 @@ struct EngineReply: Decodable, Sendable {
     var values: [String: String]?
     var unsupported: [String]?
     var step: Int?
+    var fraction: Double?
+    var firmware: FirmwareInfo?
+    var patch: FirmwarePatch?
 }
 
 enum EngineFailure: LocalizedError {
@@ -188,6 +198,26 @@ enum EngineFailure: LocalizedError {
             }
             do { try write(command) } catch { shutdown() }
         }
+    }
+
+    /// Hand off only the verified public images. The helper resolves the directory by request ID.
+    func prepareFirmware(_ plan: FirmwarePlan, update: @escaping Update) async throws -> FirmwarePatch {
+        guard plan.canInstall else { throw EngineFailure.invalid }
+        let command = EngineCommand(
+            op: "firmwarePrepare", node: plan.node, board: plan.info.board, tag: plan.latest.tag,
+            sourceDigest: plan.current.digest, targetDigest: plan.latest.digest, sequence: plan.info.sequence + 1)
+        let base = try await plan.current.download()
+        let target = try await plan.latest.download()
+        try Task.checkCancellation()
+        let folder = storage.appendingPathComponent("firmware-" + command.id.lowercased(), isDirectory: true)
+        try FileManager.default.createDirectory(
+            at: folder, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+        defer { try? FileManager.default.removeItem(at: folder) }
+        try base.write(to: folder.appendingPathComponent("base.bin"), options: .withoutOverwriting)
+        try target.write(to: folder.appendingPathComponent("new.bin"), options: .withoutOverwriting)
+        let result = try await request(command, seconds: 600, update: update)
+        guard let patch = result.patch else { throw EngineFailure.invalid }
+        return patch
     }
 
     /// Reuse an existing connection only for the same identity and interfaces.

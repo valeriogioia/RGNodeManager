@@ -37,4 +37,5 @@ PY
 swift build
 RGNODE_TEST_ENGINE="$PWD/$radio/Radio" swift test
 .build/venv/bin/python -m unittest discover -s Engine -v
+.build/venv/bin/python -m unittest discover -s tools -p 'test_*.py' -v
 echo "Archive checks passed"

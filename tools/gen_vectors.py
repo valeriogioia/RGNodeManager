@@ -1,4 +1,4 @@
-"""Generate deterministic RGNode application messages for Engine/test_protocol.py.
+"""Generate deterministic RGNode frames for the settings and firmware tests.
 
 The examples use the public RGNode custom-data layout with synthetic counters.
 No identity, network access or application imports are required.
@@ -35,8 +35,33 @@ def vectors() -> dict[str, bytes]:
     }
 
 
+def firmware_vectors() -> dict[str, bytes]:
+    """Encode an independent synthetic transfer with a short manifest and one partial block."""
+    manifest = b"abc"
+    update = sha256(manifest).digest()[:4]
+    board = b"heltec_v4"
+    return {
+        "status": bytes([3]),
+        "info": bytes([7]),
+        "start": pack(">BBBBIIII", 16, 0, 0, 4, 1, 0, 0, 1),
+        "original": pack(">BBBI8sIB", 17, 1, 0, 4000, b"ABCDEFGH", 1, len(board)) + board,
+        "offer": pack(">B4sHHI", 1, update, len(manifest), 0, 1) + manifest,
+        "receiving": pack(">BBBBI4sHHI", 16, 3, 0, 4, 1, update, 0, 0, 2),
+        "piece": pack(">B4sHB", 130, update, 0, 0) + b"xyz",
+        "ready": pack(">BBBBI4sHHI", 16, 5, 0, 4, 1, update, 1, 0, 2),
+        "activate": pack(">B4sHI", 4, update, 15, 2),
+        "restart": pack(">BBBBI4sHHI", 16, 6, 0, 4, 1, update, 1, 0, 3),
+        "trial": pack(">BBBBI4sHHI", 16, 7, 0, 6, 2, update, 0, 0, 4),
+        "unknown": pack(">BBBI8sIB", 17, 0, 1, 4096, bytes(8), 2, len(board)) + board,
+        "confirm": pack(">B4sI", 5, update, 4),
+        "confirmed": pack(">BBBBIIII", 16, 0, 0, 4, 2, 0, 0, 5),
+        "installed": pack(">BBBI8sIB", 17, 1, 1, 4096, b"01234567", 2, len(board)) + board,
+    }
+
+
 if __name__ == "__main__":
-    print("SAMPLE = {")
-    for name, packet in vectors().items():
-        print(f'    "{name}": bytes.fromhex("{packet.hex()}"),')
-    print("}")
+    for label, sample in (("SAMPLE", vectors()), ("FIRMWARE", firmware_vectors())):
+        print(f"{label} = {{")
+        for name, packet in sample.items():
+            print(f'    "{name}": bytes.fromhex("{packet.hex()}"),')
+        print("}")

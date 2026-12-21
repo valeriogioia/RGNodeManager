@@ -20,9 +20,26 @@ swift build
 swift test
 .build/venv/bin/python -m unittest discover -s Engine -v
 .build/venv/bin/python tools/gen_vectors.py
+.build/venv/bin/python -m unittest discover -s tools -v
 ```
 
-`tools/gen_vectors.py` prints the deterministic `SAMPLE` fixture for `Engine/test_protocol.py`. It uses synthetic counters and independent byte layouts. For a protocol change, compare the generated frames with the [RGNode wire specification](https://github.com/lucamartinetti/RGNode/blob/main/FIRMWARE_UPDATE.md) and update the fixture. The Python integration suite starts isolated Reticulum processes on loopback with fresh keys. Only the test peers reduce the work factor of their announces. Physical radio behavior, propagation delays, Keychain prompts and firmware rollback on an actual device require separate checks.
+`tools/gen_vectors.py` prints the deterministic `SAMPLE` and `FIRMWARE` fixtures for `Engine/test_protocol.py` and `Engine/test_firmware.py`. It uses synthetic counters and independent byte layouts. For a protocol change, compare the generated frames with the [RGNode wire specification](https://github.com/lucamartinetti/RGNode/blob/main/FIRMWARE_UPDATE.md) and update the fixture. The Python integration suite starts isolated Reticulum processes on loopback with fresh keys. Only the test peers reduce the work factor of their announces. Physical radio behavior, propagation delays, Keychain prompts and firmware rollback on an actual device require separate checks.
+
+## Manager releases
+
+Use [the release guide](docs/releasing.md) for the maintainer workflow. `tools/Info.plist` is the single source for the version and build in the app. No command in the release tool pushes changes or uploads files.
+
+```sh
+tools/release.py status
+tools/release.py prepare 0.3.0 --dry-run
+tools/release.py prepare 0.3.0
+tools/release.py build                 # another candidate for the same version
+tools/release.py package               # build, verify and stage the ZIP and SHA-256 file
+tools/release.py tag                   # optionally select a tested commit with --commit
+tools/release.py notes --commit v0.3.0
+```
+
+The app reads the [latest GitHub release](https://docs.github.com/en/rest/releases/releases#get-the-latest-release) anonymously. It requires a newer three-component version, a complete `RGNode-Manager-macOS-arm64.zip` asset and `SHA256SUMS.txt`. It never executes a download. Manual checks offer the GitHub page if the repository is private or unavailable. Automatic checks run at most once per 24 hours, with the preference and last check time in UserDefaults. The permanent download path uses `releases/latest/download/` and the fixed asset name.
 
 ## Third-party licenses
 
@@ -66,7 +83,7 @@ The second command submits the signed app to Apple, waits for a decision, attach
 
 - `Sources/RGNodeManager` contains the SwiftUI screens, Keychain access, profile, draft and connection lifecycles. The TCP test uses Network.framework. It measures the connection handshake only.
 - `Engine/launcher.py` is the frozen entry point. With no arguments it starts the network engine. With `--release-key` it runs `Engine/release_key.py` once without starting Reticulum or LXMF.
-- `Engine/engine.py` owns one Reticulum instance per process. Communication with the app uses bounded JSON lines over private stdin and stdout. Startup passes the identity through this pipe. The helper accepts `start`, `read`, `set`, `cancel` and `shutdown`. Requests and events share a UUID. The app ignores late events for stale operations or processes.
+- `Engine/engine.py` owns one Reticulum instance per process. Communication with the app uses bounded JSON lines over private stdin and stdout. Startup passes the identity through this pipe. The helper accepts `start`, `read`, `set`, `firmwareInfo`, `firmwarePrepare`, `firmwareInstall`, `cancel` and `shutdown`. Requests and events share a UUID. The app ignores late events for stale operations or processes.
 - `Engine/protocol.py` encodes and decodes RGNode settings, enforces ranges and transaction size, and tracks command tickets. Replies must be signed for this local destination by the selected LXMF source. The transport checks the custom type, payload type and bounds before forwarding a frame.
 - For a read, request an ordered list of field IDs, consume each returned prefix and request the remaining suffix. A missing reply leaves the completed pages intact. An unsupported field counts as checked. Cached data is unavailable for editing until refreshed.
 - A write starts with a status query. The engine submits the changed fields under a fresh ticket, waits for the matching trial, reads the changed fields back and confirms the same change ID. For credentials, the node exposes presence only. Cancellation during a trial requests rollback when possible. A lost final reply can leave the outcome unknown. Check the node before retrying.
@@ -83,10 +100,18 @@ The login Keychain holds the updater identity. An exported `.rgbackup` contains 
 
 The profile is in `~/Library/Application Support/RGNode Manager/profile.json`. The adjacent `Network` directory holds generated Reticulum configuration and runtime state. The identity backup covers only the updater identity. Protect both the profile and runtime state. Never include these paths' contents in bug reports.
 
+## Firmware updates over LXMF
+
+- `firmwareInfo` requests signed status and info from the selected peer. `FirmwareCatalog` matches the board, exact app size and eight-byte SHA-256 prefix against the latest 25 [official RGNode releases](https://github.com/lucamartinetti/RGNode/releases). Only stable version tags and board-specific app images for Heltec V4 and V4 R8 qualify. Unknown, custom and ambiguous bases cannot be updated. The sequence is a separate monotonic counter.
+- The user must confirm installation. The app checks exact URLs, lengths and SHA-256 digests from GitHub using ephemeral HTTPS requests. This relies on the official repository and GitHub for image authenticity. It stages the two public images in a private request directory under Network and removes them after preparation. `firmwarePrepare` rechecks the running image, route, sequence, ESP headers and image trailers. `Engine/firmware_bundle.py` encodes a deterministic detools sequential patch with matching spans and literal bytes, compressed with XZ, CRC32 and a 64 KiB dictionary. It reports lengths and per-block hashes. The Python helper keeps just one candidate for the selected node.
+- Swift assembles a canonical format-1 MessagePack manifest from the reviewed image digests, board, version, next sequence and patch measurements. It signs the domain-separated hash with CryptoKit. `firmwareInstall` carries only the signature and public key. The helper independently rebuilds the body and verifies the signature before offering it. The board decides which release keys and updater identities it trusts.
+- `Engine/firmware.py` uses authenticated LXMF packets and a one-hop TCP route. It sends 256-byte pieces, follows the node’s block progress and bitmap and backs off after loss. Repeating an interrupted installation with identical inputs resumes the same manifest. A different active update blocks installation. The node checks the complete image hash before activation. A trial lasts 15 minutes. Manager checks the trial ID, sequence, board, slot, size and self-test before confirmation. RGNode 2.0.7 defers background hashing during trial. A final signed check requires the installed hash prefix after confirmation. A lost final reply requires a fresh check.
+- For interoperability testing, use disposable signing keys and the [reference firmware tests](https://github.com/lucamartinetti/RGNode/blob/v2.0.7/FIRMWARE_UPDATE.md#tests). Verify with `tools/rgnode_bundle.py verify` and the native receiver in the firmware repository. Keep reference firmware, keys and test output outside this repository.
+
 ## Firmware signing keys
 
-The bundled `Radio --release-key` helper accepts one JSON object over a private stdin pipe and reads through EOF. The request contains `operation` (`generate` or `restore`) and `password`. A restore also supplies `backup` as base64 of the encrypted PEM. Successful replies contain `publicKey` as 64 lowercase hexadecimal digits. Only generation returns `backup`. Failure returns a nonzero exit status without echoing input. The Swift client limits input to 16 KiB, output to 8 KiB and runtime to 30 seconds. Keep passphrases out of command arguments, environment variables, logs and fixtures.
+The bundled `Radio --release-key` helper accepts one JSON object over a private stdin pipe and reads through EOF. The request contains `operation` (`generate` or `restore`) and `password`. A restore also supplies `backup` as base64 of the encrypted PEM. Successful replies contain `publicKey` as 64 lowercase hexadecimal digits. Only generation returns `backup`. An explicit `forSigning: true` also returns a base64 Ed25519 seed on the offline pipe. The app checks the corresponding public key before use. Failure returns a nonzero exit status without echoing input. The Swift client limits input to 16 KiB, output to 8 KiB and runtime to 30 seconds. Keep passphrases out of command arguments, environment variables, logs and fixtures.
 
-The helper generates an independent Ed25519 key using `cryptography`, encrypts it with `BestAvailableEncryption` in PKCS#8 PEM format and confirms that reopening the PEM yields the same public key. The Swift app creates a new file with mode `0600` and refuses to overwrite an existing backup. It stores only the public key in the profile. Restoring a key accepts a single encrypted Ed25519 PEM of at most 4 KiB. No release key material is sent to the network engine.
+The helper generates an independent Ed25519 key using `cryptography`, encrypts it with `BestAvailableEncryption` in PKCS#8 PEM format and confirms that reopening the PEM yields the same public key. The Swift app creates a new file with mode `0600` and refuses to overwrite an existing backup. It stores only the public key in the profile. Restoring a key accepts a single encrypted Ed25519 PEM of at most 4 KiB. With explicit opt-in, a separate local, non-synchronizing Keychain item holds the signing key for the selected public key. The app looks it up on an install request or during key management. No release private key or backup passphrase is sent to the network engine.
 
 For an interoperability check, use a temporary key. In the [RGNode firmware repository](https://github.com/lucamartinetti/RGNode), run `python3 tools/rgnode_bundle.py pubkey /path/to/test.key`, enter the passphrase at the prompt and compare the public key with **Copy public key**. For the reverse check, use the firmware tool’s `keygen` command with a passphrase and load the resulting file in Manager.

@@ -10,6 +10,13 @@ import SwiftUI
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         guard let model else { return .terminateNow }
         if model.managingKey { return .terminateCancel }
+        if model.firmwareBusy && model.firmware.phase == .installing {
+            let alert = NSAlert()
+            alert.messageText = "Firmware update in progress"
+            alert.informativeText = "Keep the app open until the node confirms the update or stop the transfer first."
+            alert.runModal()
+            return .terminateCancel
+        }
         if model.panel == .sending {
             let alert = NSAlert()
             alert.messageText = "A settings change is in progress"
@@ -33,14 +40,24 @@ import SwiftUI
 @main struct ManagerApp: App {
     @NSApplicationDelegateAdaptor(ManagerDelegate.self) private var delegate
     @Environment(\.openWindow) private var openWindow
+    @AppStorage("automaticAppUpdates") private var automatic = true
+    @StateObject private var updates = AppUpdates()
     @StateObject private var model = Manager(file: Manager.location)
     var body: some Scene {
         Window("RGNode Manager", id: "main") {
-            Shell().environmentObject(model)
+            VStack(spacing: 0) {
+                if let result = updates.result {
+                    AppUpdateBanner(result: result) { updates.result = nil }
+                }
+                Shell().environmentObject(model)
+            }
+                .task(id: automatic) {
+                    if automatic { await updates.monitor() }
+                }
                 .frame(minWidth: 940, minHeight: 620)
                 .preferredColorScheme(.dark)
                 .onAppear { delegate.model = model }
-                .onChange(of: model.managingKey || model.panel == .sending || !model.changes.isEmpty) { _, busy in
+                .onChange(of: model.managingKey || model.firmwareBusy || model.panel == .sending || !model.changes.isEmpty) { _, busy in
                     NSApp.windows.first(where: { $0.contentView?.window?.title == "RGNode Manager" })?
                         .standardWindowButton(.closeButton)?.isEnabled = !busy
                 }
@@ -50,6 +67,10 @@ import SwiftUI
         .commands {
             CommandGroup(replacing: .appInfo) {
                 Button("About RGNode Manager") { openWindow(id: "about") }
+                Button(updates.checking ? "Checking for App Updates…" : "Check for App Updates…") {
+                    Task { await updates.check(manual: true) }
+                }.disabled(updates.checking)
+                Toggle("Automatically Check for App Updates", isOn: $automatic)
             }
             CommandMenu("Node") {
                 Button("Reticulum Connection…") { model.openConnection() }.keyboardShortcut(",")
@@ -61,6 +82,8 @@ import SwiftUI
                 Button("Identity & Release Key…") { model.panel = .identity }.keyboardShortcut("i")
                     .disabled(!model.canNavigate)
                 Divider()
+                Button("Check for Firmware Updates…") { model.checkFirmware() }
+                    .disabled(!model.canNavigate || !model.hasNode || model.page != .settings)
                 Button("Read Settings") { model.read(resume: model.phase == .partial || model.phase == .paused) }
                     .keyboardShortcut("r")
                     .disabled(!model.canNavigate || model.page != .settings)

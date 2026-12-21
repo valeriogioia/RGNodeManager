@@ -66,7 +66,7 @@ struct Shell: View {
             isPresented: Binding(
                 get: { m.panel != nil },
                 set: { shown in
-                    if !shown && m.panel != .sending && !m.managingKey { m.panel = nil }
+                    if !shown && !m.firmwareBusy && m.panel != .sending && !m.managingKey { m.panel = nil }
                 })
         ) {
             PanelView().environmentObject(m).preferredColorScheme(.dark)

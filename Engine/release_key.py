@@ -21,7 +21,7 @@ def unlock(pem: bytes, password: bytes) -> Ed25519PrivateKey:
 
 
 def process(request: dict) -> dict:
-    """Return a board-ready public key and, only on creation, an encrypted backup."""
+    """Return public information by default. Local signing must request the seed explicitly."""
     password = request["password"].encode("utf-8")
     if not 1 <= len(password) <= 1023 or b"\0" in password:
         raise ValueError
@@ -43,6 +43,8 @@ def process(request: dict) -> dict:
     else:
         raise ValueError
     result["publicKey"] = key.public_key().public_bytes_raw().hex()
+    if request.get("forSigning") is True:
+        result["seed"] = base64.b64encode(key.private_bytes_raw()).decode("ascii")
     return result
 
 

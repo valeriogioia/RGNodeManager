@@ -27,9 +27,11 @@ struct IdentityDetails: View {
                         Menu("Manage key") {
                             Button("Load encrypted backup…") { m.manageReleaseKey(generate: false) }
                             Button("Generate and back up a new key…") { m.manageReleaseKey(generate: true) }
+                            Divider()
+                            Button("Forget signing key on this Mac…") { m.forgetFirmwareSigningKey() }
                         }.fixedSize()
                     }
-                    Note("Keep the encrypted .key file offline. The identity backup is separate. Only the public key is saved here.", "lock")
+                    Note("Keep the encrypted .key file offline. When you load it, you can save the signing key in Keychain for future firmware updates.", "lock")
                 } else {
                     Text("Your board needs a trusted public key for remote settings. Skip this if you already have one on the board.")
                         .font(.system(size: 14)).foregroundStyle(Color.pale).fixedSize(horizontal: false, vertical: true)

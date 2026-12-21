@@ -66,3 +66,7 @@ Human contributors: see [CONTRIBUTING.md](CONTRIBUTING.md) for the contributor-f
 ## Running the Tools
 - Run `tools/build.sh` to package the app and `swift test` to run the Swift tests.
 - The list of available tools is in [TECHNICAL.md](TECHNICAL.md).
+
+## Releases
+- Follow [docs/releasing.md](docs/releasing.md). Only prepare a release, change the version or build number in `tools/Info.plist`, create a release tag or publish a build when the maintainer requests that release.
+- Record user-visible changes under `## Unreleased` in [CHANGELOG.md](CHANGELOG.md). Preserve the permanent latest-release links and the fixed Apple Silicon ZIP filename.

@@ -18,6 +18,8 @@ import LXMF
 import RNS
 from RNS.Interfaces.TCPInterface import TCPClientInterface
 from RNS.vendor.configobj import ConfigObj
+import firmware
+import firmware_bundle
 import protocol
 
 TYPE_FIELD = 0xFB
@@ -258,6 +260,11 @@ class Session:
         """Send exactly one opportunistic LXMF packet without an outbound retry queue."""
         if not isinstance(data, bytes) or not 1 <= len(data) <= MAX_PAYLOAD:
             raise EngineError("The request does not fit in one RGNode packet.")
+        if data[0] in (firmware.OFFER, firmware.DATA, firmware.DATA | firmware.REPORT,
+                       firmware.ACTIVATE, firmware.CONFIRM):
+            direct = self._direct_tcp()
+            if direct is None or not direct.online:
+                raise protocol.ProtocolError(firmware.DIRECT_REQUIRED)
         message = LXMF.LXMessage(
             self.node, self.local,
             fields={TYPE_FIELD: CUSTOM_TYPE, DATA_FIELD: data},
@@ -365,9 +372,19 @@ class Session:
 
 
 def execute(session, request, cancelled, progress):
-    """Run one read or trial and convert failures into data-free IPC errors."""
+    """Run one settings or firmware operation and report failures without sensitive input."""
     try:
+        candidate = getattr(session, "candidate", None)
+        session.candidate = None
         session.select(request["node"], cancelled, progress)
+        if request["op"] == "firmwareInfo":
+            return {"event": "done", "firmware": firmware.inspect_node(session, progress)}
+        if request["op"] == "firmwarePrepare":
+            session.candidate = firmware_bundle.prepare(session, request, progress)
+            return {"event": "done", "patch": session.candidate.summary()}
+        if request["op"] == "firmwareInstall":
+            firmware_bundle.send(session, request, progress, candidate)
+            return {"event": "done"}
         if request["op"] == "read":
             progress(message="Waiting for signed settings from the node.")
             values = protocol.read(request.get("keys"), session.ask, progress)
@@ -435,7 +452,7 @@ class Bridge:
                 self.emit(identifier, "error", message="Could not start Reticulum. Check your connection settings.")
                 return False
             self.emit(identifier, "done", address=self.session.local.hash.hex())
-        elif operation in ("read", "set") and self.session is not None:
+        elif operation in ("read", "set", "firmwareInfo", "firmwarePrepare", "firmwareInstall") and self.session is not None:
             self.active = identifier
             self.cancelled.clear()
             self.worker = threading.Thread(target=self.operate, args=(request,), daemon=True)

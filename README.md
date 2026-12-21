@@ -6,15 +6,17 @@ RGNode Manager lets you read and change your radio node’s settings from a Mac.
 
 ## Download and install
 
-**[Download RGNode Manager 0.2.2 for Apple Silicon](https://github.com/valeriogioia/RGNodeManager/releases/download/v0.2.2/RGNode-Manager-0.2.2-macOS-arm64.zip)** · [Release notes and SHA-256 checksum](https://github.com/valeriogioia/RGNodeManager/releases/tag/v0.2.2)
+**[Download the latest RGNode Manager for Apple Silicon](https://github.com/valeriogioia/RGNodeManager/releases/latest/download/RGNode-Manager-macOS-arm64.zip)** · [Release notes](https://github.com/valeriogioia/RGNodeManager/releases/latest) · [SHA-256 checksum](https://github.com/valeriogioia/RGNodeManager/releases/latest/download/SHA256SUMS.txt)
 
-This preview runs on macOS 14 Sonoma or later. It includes Reticulum and LXMF. No separate installation or build is needed.
+The app runs on macOS 14 Sonoma or later. It includes Reticulum and LXMF. No separate installation or build is needed.
 
 1. Download the app ZIP above and extract it. Move **RGNode Manager.app** to **Applications**.
-2. Open the app. This preview uses an ad hoc signature and has not been notarized by Apple.
+2. Open the app. This build uses an ad hoc signature and has not been notarized by Apple.
 3. If macOS cannot verify the developer, dismiss the alert. If you trust the download, go to **System Settings → Privacy & Security**, find RGNode Manager under **Security** and choose **Open Anyway**. Confirm when prompted. [Apple’s instructions](https://support.apple.com/guide/mac-help/mh40616/mac) explain this one-time exception.
 
 If macOS reports malware or a damaged app, stop and check the download.
+
+**App updates.** Manager checks GitHub for a new public app release once a day while running. The app menu also has **Check for App Updates…** and a switch for automatic checks. A banner offers release notes and the download. Wait for any active node operation to finish, quit Manager and replace the app in Applications. GitHub may require you to sign in through your browser for private releases. You can also follow [all releases](https://github.com/valeriogioia/RGNodeManager/releases) on GitHub.
 
 ![LoRa radio settings with changes to spreading factor and transmit power ready for review](docs/screenshots/LoRa.png)
 
@@ -48,7 +50,7 @@ Choose **Local identity → Identity & release key…** to generate or load a ke
 
 ![Identity panel with separate copy controls for the updater address and release public key](docs/screenshots/ReleaseKey.png)
 
-**Keep both backups.** The `.rgbackup` restores your LXMF identity. The encrypted `.key` file holds the private firmware signing key. Keep this file offline and store its passphrase separately. Anyone with both can sign firmware. The app remembers only the release public key and cannot recover a lost private key. Only paste public values into the board.
+**Keep both backups.** The `.rgbackup` restores your LXMF identity. The encrypted `.key` file holds the private firmware signing key. Keep this file offline and store its passphrase separately. Anyone with both can sign firmware. The app saves the public key in your profile. You can also choose **Save signing key in Keychain on this Mac**. Keep the backup even if you enable this option. Only paste public values into the board.
 
 ## Saved nodes
 
@@ -68,9 +70,20 @@ The first connection can take several minutes. The app requests the visible sect
 
 **Send via LXMF** starts a trial. Keep the app open while the board restarts. **Waiting for node** shows whether TCP is reconnecting or the app is waiting for signed status. On a direct TCP route, the app checks as soon as the connection returns. It reads back the changes and confirms them if they match. If a change cuts the connection, the board normally restores the previous settings after 60 minutes. If confirmation times out, read again to check the result. Firmware update authorization and release keys can only be changed on the board.
 
+## Update the firmware on your node
+
+1. Open a Heltec V4 or V4 R8 node, finish or stop reading settings and resolve any pending edits. Choose **Firmware update…** in the sidebar. Manager reads signed firmware information and checks [official RGNode releases](https://github.com/lucamartinetti/RGNode/releases). Checking does not change the board.
+2. Review the installed and available versions and the release notes. Installing requires a direct connection to the board’s **Local TCP Server** and internet access on the Mac. Manager only offers an update when it can identify the installed image and verify both official app images.
+3. Choose **Install** and confirm **Install and Restart**. The first time, select your encrypted release key and enter its passphrase if Manager only has the public key. Select **Save signing key in Keychain on this Mac** to skip this step next time. The board must already trust that release key. Telemetry reporting can stay off.
+4. Keep the Mac and board powered and Manager open. The app signs and sends the difference via LXMF. Before the restart you can stop and resume the same update by selecting it again. The board restarts into a 15-minute trial. Manager checks the self-test, confirms the new firmware and verifies the installed image. An unconfirmed trial rolls back. If the result is uncertain, check the installed version again.
+
+![Firmware check on a sample Heltec V4 node](docs/screenshots/Firmware.png)
+
+The update option is for board firmware. Downloading a new version of RGNode Manager leaves your board unchanged.
+
 ## Privacy and status
 
-The updater private identity lives in the macOS login Keychain. After an app update, macOS may ask you to allow access to the **RGNode Manager updater** item so the app can reuse your identity. Local connection details, addresses, cached settings, and Reticulum state live in Application Support. Cached settings can include network names and coordinates. Password drafts stay in memory and are excluded from the profile. A raw Reticulum identity is unencrypted. Treat it as a secret.
+The updater private identity lives in the macOS login Keychain. An optional private firmware signing key is stored separately on this Mac. The app never saves the backup passphrase. **Local identity → Identity & release key… → Manage key → Forget signing key on this Mac…** removes the selected signing key from Keychain and keeps your encrypted backup. Update checks contact GitHub without sending your node address, identity or settings. After an app update, macOS may ask you to allow access to the **RGNode Manager updater** item so the app can reuse your identity. Local connection details, addresses, cached settings, and Reticulum state live in Application Support. Cached settings can include network names and coordinates. Password drafts stay in memory and are excluded from the profile. A raw Reticulum identity is unencrypted. Treat it as a secret.
 
 This is an independent, early release. Automated tests cover signed LXMF exchanges with a simulated node, including readback and confirmation. Physical RGNode hardware and USB radio operation still need field validation.
 

@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 import Testing
 @testable import RGNodeManager
@@ -36,6 +37,49 @@ import Testing
     #expect(try Profile.load(file).releasePublicKey == nil)
 }
 
+/// Reuse a matching signing key without accessing a real Keychain, backup file or node.
+@Test @MainActor func cachedFirmwareSigner() async throws {
+    let identity = try UpdaterIdentity()
+    let manager = Manager(file: nil, loadIdentity: { identity }, storeIdentity: { _ in Issue.record("Key replaced") })
+    let signer = Curve25519.Signing.PrivateKey()
+    let hex = signer.publicKey.rawRepresentation.map { String(format: "%02x", $0) }.joined()
+    let expected = try #require(ReleasePublicKey(hex))
+    manager.rememberReleaseKey(expected)
+    let saved = try UnlockedReleaseKey(publicKey: expected, seed: signer.rawRepresentation)
+    let key = try await manager.firmwareSigningKey { requested in
+        #expect(requested == expected)
+        return saved
+    }
+    let resolved = try #require(key)
+    let message = Data(UUID().uuidString.utf8)
+    let signature = try resolved.signature(for: message)
+    #expect(signer.publicKey.isValidSignature(signature, for: message))
+    let profile = try JSONEncoder().encode(manager.profile)
+    #expect(!String(decoding: profile, as: UTF8.self).contains(signer.rawRepresentation.base64EncodedString()))
+    #expect(!manager.managingKey)
+    #expect(manager.profile.identity == identity.address)
+
+    let different = try #require(ReleasePublicKey(String(repeating: "1b", count: 32)))
+    #expect(throws: ReleaseKeyError.self) {
+        try UnlockedReleaseKey(publicKey: different, seed: signer.rawRepresentation)
+    }
+    #expect(throws: ReleaseKeyError.self) { try UnlockedReleaseKey(publicKey: expected, seed: Data()) }
+    #expect(throws: ReleaseKeyError.self) {
+        try UnlockedReleaseKey(publicKey: expected, seed: nil).signingKey(matching: expected)
+    }
+    manager.rememberReleaseKey(different)
+    do {
+        _ = try await manager.firmwareSigningKey { _ in saved }
+        Issue.record("Accepted another account’s signing key")
+    } catch ReleaseKeyError.mismatch {}
+    do {
+        _ = try await manager.firmwareSigningKey { _ in throw VaultError.keychain(-1) }
+        Issue.record("Ignored a Keychain failure")
+    } catch VaultError.keychain(-1) {}
+    #expect(!manager.managingKey)
+    #expect(manager.profile.releasePublicKey == different.hex)
+}
+
 /// Check the packaged helper, encrypted output, restricted permissions and safe failure modes.
 @Test func bundledReleaseKey() throws {
     guard let path = ProcessInfo.processInfo.environment["RGNODE_TEST_ENGINE"] else { return }
@@ -47,13 +91,19 @@ import Testing
     let password = UUID().uuidString + "é"
     #expect(throws: ReleaseKeyError.self) { try tool.generate(to: file, password: "") }
     #expect(!FileManager.default.fileExists(atPath: file.path))
-    let key = try tool.generate(to: file, password: password)
+    let key = try tool.generate(to: file, password: password, forSigning: true)
+    let signer = try key.signingKey(matching: key.publicKey)
     let contents = try Data(contentsOf: file)
     #expect(contents.starts(with: Data("-----BEGIN ENCRYPTED PRIVATE KEY-----".utf8)))
     #expect(contents.range(of: Data(password.utf8)) == nil)
     let attributes = try FileManager.default.attributesOfItem(atPath: file.path)
     #expect(attributes[.posixPermissions] as? Int == 0o600)
-    #expect(try tool.restore(from: file, password: password) == key)
+    let publicOnly = try tool.restore(from: file, password: password)
+    #expect(publicOnly.publicKey == key.publicKey)
+    #expect(publicOnly.signer == nil)
+    let restored = try tool.restore(from: file, password: password, forSigning: true)
+    let signingKey = try restored.signingKey(matching: key.publicKey)
+    #expect(signingKey.publicKey.rawRepresentation == signer.publicKey.rawRepresentation)
     #expect(throws: ReleaseKeyError.self) { try tool.restore(from: file, password: UUID().uuidString) }
     #expect(throws: ReleaseKeyError.self) { try tool.generate(to: file, password: password) }
     #expect(try Data(contentsOf: file) == contents)

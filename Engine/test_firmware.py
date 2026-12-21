@@ -1,0 +1,252 @@
+"""Deterministic firmware exchanges with a simulated direct TCP session."""
+
+import hashlib
+import struct
+import unittest
+from types import SimpleNamespace
+from unittest.mock import Mock
+
+import firmware
+import protocol
+
+
+# Regenerate with python3 tools/gen_vectors.py. The transport treats the manifest
+# and payload as opaque bytes that have already passed the bundle checks.
+FIRMWARE = {
+    "status": bytes.fromhex("03"),
+    "info": bytes.fromhex("07"),
+    "start": bytes.fromhex("1000000400000001000000000000000000000001"),
+    "original": bytes.fromhex("11010000000fa04142434445464748000000010968656c7465635f7634"),
+    "offer": bytes.fromhex("01ba7816bf0003000000000001616263"),
+    "receiving": bytes.fromhex("1003000400000001ba7816bf0000000000000002"),
+    "piece": bytes.fromhex("82ba7816bf00000078797a"),
+    "ready": bytes.fromhex("1005000400000001ba7816bf0001000000000002"),
+    "activate": bytes.fromhex("04ba7816bf000f00000002"),
+    "restart": bytes.fromhex("1006000400000001ba7816bf0001000000000003"),
+    "trial": bytes.fromhex("1007000600000002ba7816bf0000000000000004"),
+    "unknown": bytes.fromhex("110001000010000000000000000000000000020968656c7465635f7634"),
+    "confirm": bytes.fromhex("05ba7816bf00000004"),
+    "confirmed": bytes.fromhex("1000000400000002000000000000000000000005"),
+    "installed": bytes.fromhex("110101000010003031323334353637000000020968656c7465635f7634"),
+}
+FINISH = ["restart", "trial", "unknown", "confirmed", "confirmed", "installed"]
+IMAGE_HASH = b"01234567" + bytes(24)
+
+
+class Session:
+    """Present authenticated replies in order and capture every outgoing frame."""
+
+    def __init__(self, *answers):
+        """Set up a route, reply queue and delays without any system or network I/O."""
+        self.answers = [FIRMWARE[item] if isinstance(item, str) else item for item in answers]
+        self.sent = []
+        self.interface = SimpleNamespace(online=True)
+        self.cancelled = Mock()
+        self.cancelled.is_set.return_value = False
+        self.cancelled.wait.return_value = False
+        self.progress = Mock()
+        self.reboots = 0
+
+    def _direct_tcp(self):
+        """Return the simulated active route."""
+        return self.interface
+
+    def transmit(self, data):
+        """Record a single packet."""
+        self.sent.append(data)
+
+    def _receive_until(self, started, deadline, expected, accepts, allow_cancel):
+        """Respect the same signed reply and late-ticket filters as the session."""
+        while self.answers:
+            packet = self.answers.pop(0)
+            if packet is None:
+                return None
+            if isinstance(packet, Exception):
+                raise packet
+            if packet[0] == expected and (accepts is None or accepts(packet)):
+                return packet
+        raise AssertionError("Unexpected request or no matching reply.")
+
+    def ask(self, data, expected, *, restarting=False, accepts=None):
+        """Record a request and supply the next matching answer."""
+        self.transmit(data)
+        if restarting:
+            self.reboots += 1
+        return self._receive_until(0, 0, expected, accepts, False)
+
+    def install(self, manifest=b"abc", payload=b"xyz"):
+        """Attempt one transfer with synthetic manifest and image metadata."""
+        firmware.install(self, self.progress, manifest, payload, "heltec_v4", 2, IMAGE_HASH, 4096)
+
+
+class FirmwareTests(unittest.TestCase):
+    """Cover happy path, resumed uploads, interruption and unsafe confirmations."""
+
+    def test_complete_wire_exchange(self):
+        """Compare every frame and discard duplicates from before each command or reboot."""
+        session = Session("start", "original", "start", "receiving", "receiving", "ready",
+                          "ready", "restart", "restart", "trial", "unknown", "trial",
+                          "confirmed", "confirmed", "unknown", "installed")
+        session.install()
+        self.assertEqual(session.reboots, 1)
+        self.assertEqual(session.sent, [FIRMWARE[key] for key in (
+            "status", "info", "offer", "piece", "activate", "status", "info",
+            "confirm", "status", "info", "info",
+        )])
+        self.assertEqual(session.progress.call_args.kwargs["fraction"], 1)
+        self.assertFalse(session.answers)
+
+    def test_inspect(self):
+        """Wait for the running image hash except during a trial that cannot compute it."""
+        session = Session("trial", "unknown")
+        info = firmware.inspect_node(session, session.progress)
+        self.assertEqual(info, dict(board="heltec_v4", sequence=2, slot=1, imageSize=4096,
+                                    state=7, imageHash="", directTCP=True, updateID="ba7816bf"))
+        session = Session("confirmed", "unknown", "installed")
+        session.interface = None
+        info = firmware.inspect_node(session, session.progress)
+        self.assertFalse(info["directTCP"])
+        self.assertEqual(info["imageHash"], IMAGE_HASH[:8].hex())
+        self.assertEqual(session.sent, [b"\x03", b"\x07", b"\x07"])
+
+    def test_bad_information(self):
+        """Reject truncated, ambiguous and mismatched INFO frames before sending a manifest."""
+        raw = FIRMWARE["original"]
+        for packet in (raw[:19], raw[:-1], raw + b"!", raw[:1] + b"\x02" + raw[2:],
+                       raw[:2] + b"\xff" + raw[3:], raw[:-1] + b"\x00", FIRMWARE["installed"],
+                       raw[:-9] + b"wrongtype", raw[:3] + bytes(4) + raw[7:]):
+            session = Session("start", packet)
+            with self.subTest(packet=packet), self.assertRaises(protocol.ProtocolError):
+                session.install()
+            self.assertEqual(session.sent, [b"\x03", b"\x07"])
+
+    def test_resume_and_retransmit(self):
+        """Skip stored blocks and pieces, adapt the pacing and request a report on the tail."""
+        partial = FIRMWARE["receiving"][:12] + struct.pack(">HHI", 1, 2, 2)
+        retry = partial[:14] + struct.pack(">HI", 3, 2)
+        payload = bytes(4096) + b"x" * 256 + b"y" * 256 + b"z"
+        session = Session(partial, "original", retry, "ready", *FINISH)
+        session.install(payload=payload)
+        self.assertEqual(session.sent[2], b"\x02" + bytes.fromhex("ba7816bf000100") + b"x" * 256)
+        self.assertEqual(session.sent[3:5], [bytes.fromhex("82ba7816bf0001027a")] * 2)
+        self.assertEqual([x.args[0] for x in session.cancelled.wait.call_args_list[:3]], [0.05, 0.05, 0.10])
+
+    def test_manifest_resume_and_missing_report(self):
+        """Recover from a lost report and honor an authenticated partial manifest."""
+        manifest = b"m" * 520
+        update = hashlib.sha256(manifest).digest()[:4]
+        partial = struct.pack(">BBBBI4sHHI", 16, 1, 0, 4, 1, update, 256, 0, 2)
+        rejection = struct.pack(">BBBBIIII", 16, 8, 2, 4, 1, 0, 0, 2)
+        session = Session("start", "original", None, partial, rejection)
+        with self.assertRaisesRegex(protocol.ProtocolError, "release key"):
+            session.install(manifest=manifest)
+        self.assertEqual(session.sent[5], b"\x03")
+        for index, offset in enumerate((0, 256, 512), 2):
+            self.assertEqual(session.sent[index], struct.pack(">B4sHHI", 1, update, 520, offset, 1)
+                             + manifest[offset:offset + 256])
+        self.assertEqual(session.sent[6], struct.pack(">B4sHHI", 1, update, 520, 256, 2) + b"m" * 256)
+
+    def test_checking_and_building(self):
+        """Allow the board to prepare and verify its image without sending extra data."""
+        checking = b"\x10\x02" + FIRMWARE["receiving"][2:]
+        building = b"\x10\x04" + FIRMWARE["receiving"][2:]
+        session = Session("start", "original", checking, "receiving", building, "ready", *FINISH)
+        session.install()
+        self.assertEqual(session.sent[2:6], [FIRMWARE["offer"], b"\x03", FIRMWARE["piece"], b"\x03"])
+
+    def test_busy_or_wrong_update(self):
+        """Never overwrite a different staged update, a settings trial or a newer sequence."""
+        foreign = FIRMWARE["ready"][:8] + bytes(4) + FIRMWARE["ready"][12:]
+        for status, info in (("confirmed", "installed"), ("trial", "unknown"),
+                             (foreign, "original"), (b"\x10\x0a" + FIRMWARE["start"][2:], "original")):
+            session = Session(status, info)
+            with self.subTest(status=status), self.assertRaises(protocol.ProtocolError):
+                session.install()
+            self.assertTrue(all(packet[0] in (3, 7) for packet in session.sent))
+
+    def test_bounded_retries(self):
+        """A stalled peer, bad block or impossible bitmap must never reach activation."""
+        for answers in (["receiving", "original", *([None, "receiving"] * 8)],
+                        ["start", "original", *([None, "start"] * 5)],
+                        [FIRMWARE["receiving"][:12] + struct.pack(">HHI", 1, 0, 2), "original"],
+                        [FIRMWARE["receiving"][:12] + struct.pack(">HHI", 0, 2, 2), "original"]):
+            session = Session(*answers)
+            with self.assertRaises(protocol.ProtocolError):
+                session.install()
+            self.assertNotIn(FIRMWARE["activate"], session.sent)
+
+    def test_tcp_guard_and_cancellation(self):
+        """An off-route session stops immediately, even in the middle of a block."""
+        session = Session()
+        session.interface = None
+        with self.assertRaisesRegex(protocol.ProtocolError, "TCP"):
+            session.install()
+        self.assertFalse(session.sent)
+        session = Session("receiving", "original")
+        session.cancelled.wait.side_effect = lambda _: setattr(session, "interface", None)
+        with self.assertRaisesRegex(protocol.ProtocolError, "TCP"):
+            session.install(payload=bytes(512))
+        self.assertEqual(len(session.sent), 3)
+        session = Session("receiving", "original")
+        session.cancelled.wait.return_value = True
+        with self.assertRaisesRegex(protocol.ProtocolError, "resume"):
+            session.install(payload=bytes(512))
+        self.assertEqual(len(session.sent), 3)
+
+    def test_unverified_trial(self):
+        """Never confirm a failed self-test, wrong image, slot, sequence or trial ID."""
+        trial, info = FIRMWARE["trial"], FIRMWARE["installed"]
+        for responses in ((trial[:3] + b"\x04" + trial[4:],) * 4, (trial[:8] + bytes(4) + trial[12:],),
+                          (trial[:4] + bytes(4) + trial[8:],), ("trial", info[:-9] + b"wrongtype"),
+                          ("trial", info[:2] + b"\x00" + info[3:]), ("trial", info[:7] + bytes(8) + info[15:]),
+                          ("trial", info[:3] + struct.pack(">I", 2048) + info[7:]), (TimeoutError(),),
+                          (InterruptedError(),)):
+            session = Session("ready", "original", "restart", *responses)
+            with self.subTest(responses=responses), self.assertRaisesRegex(protocol.ProtocolError, "revert"):
+                session.install()
+            self.assertNotIn(FIRMWARE["confirm"], session.sent)
+
+    def test_self_test_can_finish_after_first_reply(self):
+        """Only confirm once a fresh matching trial reports a passed self-test."""
+        trial = FIRMWARE["trial"]
+        pending = trial[:3] + b"\x04" + trial[4:]
+        session = Session("ready", "original", "restart", pending, *FINISH[1:])
+        session.install()
+        self.assertEqual(session.sent[3:7], [b"\x03", b"\x03", b"\x07", FIRMWARE["confirm"]])
+
+    def test_no_second_activation_after_rollback(self):
+        """A lost activation answer followed by a rollback flag must end the attempt."""
+        lost = FIRMWARE["ready"][:2] + b"\x12\x05" + FIRMWARE["ready"][4:16] + struct.pack(">I", 3)
+        session = Session("ready", "original", lost)
+        with self.assertRaises(protocol.ProtocolError):
+            session.install()
+        self.assertEqual(session.sent.count(FIRMWARE["activate"]), 1)
+
+    def test_explicit_refusals(self):
+        """Stop on flash failure, low power or a competing settings trial with the same ticket."""
+        for state, reason, ticket, message in ((3, 14, 2, "flash"), (5, 11, 3, "battery"), (10, 15, 2, "busy")):
+            answer = struct.pack(">BBBBI4sHHI", 16, state, reason, 0, 1, bytes.fromhex("ba7816bf"), 0, 0, ticket)
+            session = Session("start" if state == 3 else "ready", "original", answer)
+            with self.subTest(state=state), self.assertRaisesRegex(protocol.ProtocolError, message):
+                session.install()
+            self.assertNotIn(FIRMWARE["confirm"], session.sent)
+
+    def test_post_confirmation_scan(self):
+        """A previous manifest in the former app slot may cause a brief checking state."""
+        checking = b"\x10\x02" + FIRMWARE["confirmed"][2:]
+        session = Session("ready", "original", "restart", "trial", "unknown", checking, checking,
+                          "confirmed", "installed")
+        session.install()
+        self.assertEqual(session.sent[-3:], [b"\x03", b"\x03", b"\x07"])
+
+    def test_confirmation_must_be_verified(self):
+        """Check status and the running hash again even after the node takes confirmation."""
+        installed = FIRMWARE["installed"]
+        for responses in ((TimeoutError(),), (InterruptedError(),), ("confirmed", "confirmed", "original"),
+                          ("confirmed", "confirmed", installed[:7] + bytes(8) + installed[15:]),
+                          ("confirmed", "confirmed", *(["unknown"] * 21))):
+            session = Session("ready", "original", "restart", "trial", "unknown", *responses)
+            with self.assertRaisesRegex(protocol.ProtocolError, "Check the installed firmware"):
+                session.install()
+            self.assertEqual(session.sent.count(FIRMWARE["confirm"]), 1)
+            self.assertLess(session.progress.call_args.kwargs["fraction"], 1)

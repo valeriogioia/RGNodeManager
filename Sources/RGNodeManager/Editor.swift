@@ -40,6 +40,9 @@ struct NodeSidebar: View {
                 }
             }
             Line().padding(.horizontal, 8).padding(.top, 8)
+            Action("Firmware update…", "arrow.down.circle", .link, 34) { m.checkFirmware() }
+                .disabled(!m.canNavigate).padding(.top, 6).padding(.leading, 9)
+                .help("Finish reading and review or discard pending settings before checking for updates.")
             Action("Add node", "plus", .link) { m.beginAdd() }.disabled(!m.canNavigate).padding(.top, 8).padding(
                 .leading, 9)
         }
@@ -287,6 +290,7 @@ struct PanelView: View {
         VStack(alignment: .leading, spacing: 18) {
             switch m.panel {
             case .identity: identity
+            case .firmware: FirmwarePanel()
             case .editNode: EditSavedNode()
             case .review: review
             case .sending: sending
@@ -321,7 +325,7 @@ struct PanelView: View {
         }
         .font(.system(size: 15)).foregroundStyle(.white).padding(28)
         .frame(width: 520).background(Color.base).tint(Color.coral)
-        .interactiveDismissDisabled(m.panel == .sending || m.managingKey)
+        .interactiveDismissDisabled(m.panel == .sending || m.managingKey || m.firmwareBusy)
     }
 
     @ViewBuilder private var identity: some View {

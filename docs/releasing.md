@@ -1,0 +1,67 @@
+# Releasing RGNode Manager
+
+The maintainer decides when to ship the macOS app and which tested commit to publish. The release tool operates locally. It never pushes a tag or uploads a ZIP. App releases use GitHub Releases. RGNode firmware, the board's updater identity and its release key belong to a separate process.
+
+## Versions and notes
+
+`tools/Info.plist` supplies both values that go into the application bundle. Use `CFBundleShortVersionString` for the three-part version. Increase the last number for fixes, the middle number for features, and the first for a major change. `CFBundleVersion` increases by one each time you prepare a candidate or replace it with a new build. The tag includes the version. The download filename stays fixed so the README and installed apps always use the same URL.
+
+Record each noticeable change in [CHANGELOG.md](../CHANGELOG.md) under `## Unreleased`. Give it a `###` heading and explain what users can now do or what problem was fixed. Keep technical details in [TECHNICAL.md](../TECHNICAL.md). The release notes come directly from the dated changelog section.
+
+## Prepare a candidate
+
+Start on a clean `main` or `release/*` branch with the local tags up to date. Run commands from the repository root with Git, Python 3, Xcode and Swift 6 available. The examples below use 0.3.0.
+
+```sh
+git pull --ff-only
+git fetch origin --tags
+tools/release.py status
+tools/release.py prepare 0.3.0 --dry-run
+swift build
+swift test
+tools/release.py prepare 0.3.0
+```
+
+Check the proposed edits before preparing the candidate. `prepare` increases the build number, moves pending entries under a heading such as `## 0.3.0 - 2027-01-19`, and commits the two files. It leaves `## Unreleased` ready for the next change. Use `--date YYYY-MM-DD` to specify the date. `--allow-empty` permits a version without pending entries.
+
+If you need to change the candidate, commit the fix and its changelog entry, test it, and run the following commands. `build` folds pending fixes into the same release, preserves its date, increments the build number, and commits the result. It does not compile the app.
+
+```sh
+tools/release.py build --dry-run
+tools/release.py build
+```
+
+Both commands accept `--no-commit` to leave the changes for manual review and commit. `--any-branch` bypasses the branch check. Neither command can replace a tagged version. To patch an older release, branch from its tag with a name such as `release/0.3`, prepare the next patch version, then bring the fix back to `main`.
+
+## Verify the download
+
+```sh
+tools/release.py notes
+tools/release.py package
+```
+
+`package` runs `tools/build.sh` and `tools/verify.sh`, checks that the ZIP carries the selected version and build, and creates a directory under `dist/releases/v0.3.0/` named for the build number and first 12 characters of the Git commit. It contains the Apple Silicon ZIP named `RGNode-Manager-macOS-arm64.zip` and `SHA256SUMS.txt`. Existing packages stay intact.
+
+The default package is ad hoc signed. Describe the signature and the macOS first-open procedure accurately in the release notes. The tool never submits a build to Apple. If using [Developer ID and notarization](../TECHNICAL.md), complete those steps separately, verify the final stapled ZIP, then use that ZIP and a fresh checksum for publication.
+
+In the directory printed by `package`, run `shasum -a 256 -c SHA256SUMS.txt`. Extract the ZIP and open the app on Apple Silicon running macOS 14 or later. Check the changes, first launch, identity recovery with test data, and reconnection to a test node. Resolve any blocking problems before tagging. For a revised build, repeat the package and verification steps.
+
+## Tag and publish
+
+From the exact tested checkout, run the following command.
+
+```sh
+tools/release.py tag
+```
+
+If the branch has advanced, use `tools/release.py tag --commit <tested-commit>`. The tag is annotated with the app version and build at that commit. Pending entries stop tagging by default. Use `--allow-unreleased` only if you have reviewed what would be omitted. Never move or reuse a release tag.
+
+The tool prints the commands for the next steps. Review the selected branch, tag, repository and file paths before running them.
+
+1. Push the branch and tag through the configured `origin` remote. If the branch has already been published, you can push just the tag.
+2. Save the notes from the tagged commit using `tools/release.py notes --commit v0.3.0`. Review the text and include installation details for this build.
+3. For the newest stable release, use the printed command with `--verify-tag --latest`. Attach both files and keep their names unchanged. Wait for both uploads before publishing. If publishing an older maintenance build use `--latest=false`. For a preview use `--prerelease` in place of `--latest`. Preserve the repository visibility.
+4. Open [Latest](https://github.com/valeriogioia/RGNodeManager/releases/latest) and check the selected version. Download the [ZIP](https://github.com/valeriogioia/RGNodeManager/releases/latest/download/RGNode-Manager-macOS-arm64.zip) and [checksum](https://github.com/valeriogioia/RGNodeManager/releases/latest/download/SHA256SUMS.txt) into an empty directory. Use an authorized account for a private repository. Run `shasum -a 256 -c SHA256SUMS.txt` again and compare with the original package.
+5. The [README](../README.md) and app use [GitHub’s permanent release links](https://docs.github.com/en/repositories/releasing-projects-on-github/linking-to-releases). No per-release edits are needed. Check for the banner from an older app once the release is public.
+
+Keep generated packages, certificates, credentials, private identities, keys and test profiles outside Git.

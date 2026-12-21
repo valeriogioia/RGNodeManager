@@ -7,7 +7,7 @@ enum NodeDestination: Equatable {
 
 enum Page { case welcome, restore, connection, add, settings }
 enum Panel: String, Identifiable {
-    case identity, editNode, review, sending, success, failed, remove
+    case identity, editNode, firmware, review, sending, success, failed, remove
     var id: String { rawValue }
 }
 enum TestResult: Equatable {
@@ -39,6 +39,9 @@ enum ReadPhase { case idle, fetching, waiting, paused, partial, ready }
     @Published var connecting = false
     @Published var managingKey = false
     @Published var cancelling = false
+    @Published var firmware = FirmwareState()
+    private var firmwareTask: Task<Void, Never>?
+    var firmwareBusy: Bool { panel == .firmware && firmware.busy }
     @Published var statusText = ""
     @Published var notice = ""
 
@@ -178,7 +181,7 @@ enum ReadPhase { case idle, fetching, waiting, paused, partial, ready }
         return try Backup.seal(identity, password: password)
     }
 
-    /// Keep a public release key with this identity. The private key stays in the external backup.
+    /// Keep a public release key with this identity. An optional signer lives separately in Keychain.
     func rememberReleaseKey(_ key: ReleasePublicKey) {
         guard identity != nil else { return }
         profile.releasePublicKey = key.hex
@@ -434,7 +437,7 @@ enum ReadPhase { case idle, fetching, waiting, paused, partial, ready }
 
     /// Prioritize the selected section and request only unanswered keys on resume.
     func read(resume: Bool = false) {
-        guard let identity, hasNode, !reading, panel != .sending, !connecting, resume || changes.isEmpty else { return }
+        guard let identity, hasNode, !reading, panel == nil, !connecting, resume || changes.isEmpty else { return }
         if !resume {
             received = []
             unsupported = []
@@ -532,6 +535,108 @@ enum ReadPhase { case idle, fetching, waiting, paused, partial, ready }
     /// Release resources after the quit decision is final.
     func close() {
         generation = UUID()
+        firmwareTask?.cancel()
         engine.shutdown()
+    }
+}
+
+extension Manager {
+    /// Apply only progress from the active firmware request. Keep the last known transfer percentage.
+    private func firmwareProgress(_ reply: EngineReply) {
+        guard firmwareBusy else { return }
+        if let message = reply.message { firmware.message = message }
+        if let fraction = reply.fraction, (0...1).contains(fraction) { firmware.fraction = fraction }
+    }
+
+    /// Check a selected node on demand without unlocking its release key or changing its settings.
+    func checkFirmware() {
+        guard let identity, page == .settings, hasNode, firmwareTask == nil,
+              canNavigate || (panel == .firmware && firmware.phase == .failed) else { return }
+        firmware = FirmwareState()
+        panel = .firmware
+        let destination = node.id
+        firmwareTask = Task {
+            defer { firmwareTask = nil }
+            do {
+                try await engine.connect(identity: identity, link: profile.link, update: firmwareProgress)
+                let reply = try await engine.request(
+                    EngineCommand(op: "firmwareInfo", node: destination), seconds: 600, update: firmwareProgress)
+                try Task.checkCancellation()
+                guard let info = reply.firmware else { throw EngineFailure.invalid }
+                try info.checkState()
+                firmware.message = "Checking official RGNode releases on GitHub…"
+                let releases = try await FirmwareCatalog.check(
+                    board: info.board, imageSize: info.imageSize, imageHash: info.imageHash)
+                try Task.checkCancellation()
+                guard destination == node.id, panel == .firmware else { return }
+                firmware.plan = FirmwarePlan(
+                    node: destination, info: info, current: releases.current, latest: releases.latest)
+                firmware.phase = .reviewed
+            } catch {
+                if Task.isCancelled {
+                    panel = nil
+                } else {
+                    firmware.phase = .failed
+                    firmware.message = error.localizedDescription
+                }
+            }
+        }
+    }
+
+    /// Sign a single reviewed candidate. Only the signature and public key cross the Reticulum pipe.
+    private func authorize(_ plan: FirmwarePlan, patch: FirmwarePatch) async throws -> EngineCommand? {
+        let bytes = try plan.signingBytes(patch)
+        guard let key = try await firmwareSigningKey() else { return nil }
+        return try EngineCommand(op: "firmwareInstall", node: plan.node, publicKey: key.publicKey.rawRepresentation,
+                                 signature: key.signature(for: bytes))
+    }
+
+    /// Bind the install to the reviewed release and keep the Mac awake through the trial.
+    func installFirmware() {
+        guard panel == .firmware, firmware.phase == .reviewed, firmwareTask == nil,
+              let plan = firmware.plan, plan.canInstall, node.id == plan.node, changes.isEmpty else { return }
+        firmware.phase = .installing
+        firmware.message = "Downloading and verifying the official firmware images…"
+        firmwareTask = Task {
+            let activity = ProcessInfo.processInfo.beginActivity(
+                options: [.userInitiated, .idleSystemSleepDisabled], reason: "Updating RGNode firmware")
+            defer {
+                ProcessInfo.processInfo.endActivity(activity)
+                firmwareTask = nil
+            }
+            do {
+                let patch = try await engine.prepareFirmware(plan, update: firmwareProgress)
+                try Task.checkCancellation()
+                firmware.message = "Signing the update on this Mac…"
+                guard let command = try await authorize(plan, patch: patch) else {
+                    firmware.phase = .reviewed
+                    return
+                }
+                try Task.checkCancellation()
+                guard node.id == plan.node, panel == .firmware else { throw EngineFailure.invalid }
+                firmware.message = "Checking the board before transfer…"
+                // The node can restart even if the final response is lost. Invalidate old editing permissions.
+                received = []
+                unsupported = []
+                phase = .idle
+                _ = try await engine.request(command, seconds: 5400, update: firmwareProgress)
+                firmware.phase = .complete
+            } catch {
+                firmware.phase = .failed
+                if Task.isCancelled && firmware.fraction == nil {
+                    firmware.message = "Stopped before transfer. The node has not been changed."
+                } else {
+                    firmware.message = error.localizedDescription
+                }
+            }
+        }
+    }
+
+    /// Stop a read, download or staged transfer. Once activation starts, wait for the trial outcome.
+    func stopFirmware() {
+        guard firmwareBusy, !managingKey, !firmware.stopping, (firmware.fraction ?? 0) < 0.90 else { return }
+        firmware.stopping = true
+        firmwareTask?.cancel()
+        engine.cancel()
     }
 }
