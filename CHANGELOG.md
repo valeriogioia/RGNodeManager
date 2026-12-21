@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.4.2 - 2026-12-21
+
 ### Public app updates
 
 Update checks and downloads now use public GitHub releases without signing in. The private release option has been removed from **Settings → General**. Your daily check preference and last check time stay the same.
