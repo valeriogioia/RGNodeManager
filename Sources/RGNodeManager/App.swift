@@ -51,6 +51,7 @@ import SwiftUI
                 }
                 Shell().environmentObject(model)
             }
+                .task { await model.scheduleTelemetry() }
                 .task(id: automatic) {
                     if automatic { await updates.monitor() }
                 }

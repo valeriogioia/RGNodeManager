@@ -72,7 +72,7 @@ def check_runtime(radio, versions, documents):
     archive = CArchiveReader(str(radio / "Radio")).open_embedded_archive("PYZ.pyz")
     modules = set(archive.toc)
     roots = {mod.split(".")[0] for mod in modules}
-    known = {"engine", "firmware", "firmware_bundle", "protocol", "release_key",
+    known = {"engine", "firmware", "firmware_bundle", "protocol", "release_key", "telemetry",
              "RNS", "LXMF", "serial", "cryptography", "cffi", "pycparser"}
     unknown = roots - sys.stdlib_module_names - known
     vendors = {mod.split(".")[2] for mod in modules if mod.startswith("RNS.vendor.")}

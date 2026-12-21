@@ -1,6 +1,6 @@
 # RGNode Manager
 
-RGNode Manager lets you read and change your radio node’s settings from a Mac. You can adjust LoRa transmit power, update Wi-Fi details or set battery thresholds. Once you authorize the app on the board, you can make these changes remotely without pressing the board’s setup button again.
+RGNode Manager lets you read and change your radio node’s settings from a Mac. You can check the battery and radio signal, adjust LoRa transmit power, update Wi-Fi details or set battery thresholds. Once you authorize the app on the board, you can make these changes remotely without pressing the board’s setup button again.
 
 **You need a radio node running the [RGNode firmware](https://github.com/lucamartinetti/RGNode).** Install the firmware on a compatible board before using this app.
 
@@ -38,13 +38,15 @@ These screenshots use example addresses and settings. Select an image to see it 
 
 ## First connection
 
-1. **Create or restore your identity.** RGNode Manager reuses your LXMF identity each time it opens. You can restore an encrypted Manager backup or a raw 64-byte Reticulum private identity file. Check the displayed address, then choose **Back up identity…** to save an encrypted `.rgbackup` file.
+1. **Create or restore your identity.** One LXMF identity serves all your nodes. Choose **Mac Keychain** for automatic access or **Encrypted file** to pick a new `.rgbackup` file and unlock it with a passphrase each time you open Manager. You can restore an encrypted Manager backup or a raw 64-byte Reticulum private identity file. Check the displayed address, then choose **Back up identity…** to save an encrypted `.rgbackup` file.
 2. **Set up a release key on the same screen.** Choose **Generate & back up release key…**, pick a new file and enter a unique passphrase of at least 12 characters. If your board already trusts a release key, keep it. You can skip this step or use **Load encrypted release key…** to recover the public key from an existing encrypted RGNode `.key` file.
 3. **Authorize the app in RGNode Setup.** Enable **Firmware updates (LXMF)**. Copy the 32-character LXMF address into **Updater 1**. Choose **Copy public key** and paste the 64-character value into **Release key 1**. If a slot is already in use, preserve its contents and use a free slot. In **Telemetry (LXMF)**, copy **Telemetry Address (LXMF)**. Telemetry can stay off. Save and let the board return to normal operation. See the [firmware setup instructions](https://github.com/lucamartinetti/RGNode/blob/main/FIRMWARE_UPDATE.md#setting-it-up).
 4. **Connect to Reticulum.** Choose **Continue to connection** and select a connection method. TCP tests check whether the servers accept connections. A signed reply from the node confirms that you can reach it.
 5. **Add the node.** In **Add node**, paste **Telemetry Address (LXMF)** from the board. Optionally enter a **Friendly name** for this Mac. Select **Read via LXMF**.
 
 ### If you already have an identity
+
+Existing installations keep using Keychain. You can switch storage in **Add node** or **Local identity → Identity & release key…**. The choice applies to all nodes. Your address stays the same and the previous copy remains in place. If you move an encrypted file, choose **Locate encrypted file…** and select the same identity. Keep a separate backup and store its passphrase safely. Manager cannot recover a lost passphrase.
 
 Choose **Local identity → Identity & release key…** to generate or load a key at any time. Your LXMF address stays the same. You can copy both values again from **Add node**. Changing the key shown in the app leaves the board’s trusted keys unchanged.
 
@@ -70,6 +72,16 @@ The first connection can take several minutes. The app requests the visible sect
 
 **Send via LXMF** starts a trial. Keep the app open while the board restarts. **Waiting for node** shows whether TCP is reconnecting or the app is waiting for signed status. On a direct TCP route, the app checks as soon as the connection returns. It reads back the changes and confirms them if they match. If a change cuts the connection, the board normally restores the previous settings after 60 minutes. If confirmation times out, read again to check the result. Firmware update authorization and release keys can only be changed on the board.
 
+## Check telemetry
+
+Open **Telemetry (LXMF) → Setup**. To authorize this Mac, choose **Allow this Mac**. Manager prepares the settings for the first available requester slot. Check **Review changes** before sending. The node will restart if you apply these settings. If you prefer to set it up on the board, enable **Telemetry** and enter Manager’s LXMF address in a free **Requester** slot. Updater permission is separate. See [RGNode’s telemetry guide](https://github.com/lucamartinetti/RGNode/blob/v2.0.7/TELEMETRY.md#setting-it-up).
+
+Choose **Read via LXMF** for one reading. The node can take up to two minutes to reply once the request is sent. **Overview** shows the last reply time, battery, connections and node status. **Radio & traffic** shows LoRa signal quality, channel activity and packet counts. Missing measurements appear as dashes.
+
+**Auto-read** starts off. Choose an interval for each authorized node to collect readings while Manager is open and idle. Manager pauses polling during settings reads, unsaved edits and firmware updates. **History** keeps the last 2,880 attempts per node on this Mac. A missing reply leaves a gap in the chart. **Export CSV** saves all available readings for the selected node. Removing a node also removes its local history.
+
+![Telemetry overview with example readings and a gap in the battery graph](docs/screenshots/Telemetry.png)
+
 ## Update the firmware on your node
 
 1. Open a Heltec V4 or V4 R8 node, finish or stop reading settings and resolve any pending edits. Choose **Firmware update…** in the sidebar. Manager reads signed firmware information and checks [official RGNode releases](https://github.com/lucamartinetti/RGNode/releases). Checking does not change the board.
@@ -83,7 +95,7 @@ The update option is for board firmware. Downloading a new version of RGNode Man
 
 ## Privacy and status
 
-The updater private identity lives in the macOS login Keychain. An optional private firmware signing key is stored separately on this Mac. The app never saves the backup passphrase. **Local identity → Identity & release key… → Manage key → Forget signing key on this Mac…** removes the selected signing key from Keychain and keeps your encrypted backup. Update checks contact GitHub without sending your node address, identity or settings. After an app update, macOS may ask you to allow access to the **RGNode Manager updater** item so the app can reuse your identity. Local connection details, addresses, cached settings, and Reticulum state live in Application Support. Cached settings can include network names and coordinates. Password drafts stay in memory and are excluded from the profile. A raw Reticulum identity is unencrypted. Treat it as a secret.
+Manager stores your private LXMF identity in the macOS login Keychain or in the encrypted file you choose. An optional private firmware signing key is stored separately on this Mac. The app never saves the backup passphrase. **Local identity → Identity & release key… → Manage key → Forget signing key on this Mac…** removes the selected signing key from Keychain and keeps your encrypted backup. Update checks contact GitHub without sending your node address, identity or settings. When using Keychain, macOS may ask you after an app update to allow access to the **RGNode Manager updater** item so the app can reuse your identity. Local connection details, addresses, cached settings, telemetry history, and Reticulum state live in Application Support. Cached settings can include network names and coordinates. Password drafts stay in memory and are excluded from the profile. A raw Reticulum identity is unencrypted. Treat it as a secret.
 
 This is an independent, early release. Automated tests cover signed LXMF exchanges with a simulated node, including readback and confirmation. Physical RGNode hardware and USB radio operation still need field validation.
 

@@ -30,6 +30,7 @@ enum ReadPhase { case idle, fetching, waiting, paused, partial, ready }
     @Published var nodeDraft = NodeDraft()
     @Published var restored = ""
     @Published var filename = ""
+    @Published private(set) var identityStorage: IdentityStorage = .keychain
     @Published var issue = ""
     @Published var changes = [String: String]()
     @Published var phase = ReadPhase.idle
@@ -40,6 +41,10 @@ enum ReadPhase { case idle, fetching, waiting, paused, partial, ready }
     @Published var managingKey = false
     @Published var cancelling = false
     @Published var firmware = FirmwareState()
+    @Published var telemetryRequest: TelemetryRequest?
+    @Published var telemetryLog = TelemetryLog()
+    var telemetryTask: Task<Void, Never>?
+    let telemetryStore: TelemetryStore
     private var firmwareTask: Task<Void, Never>?
     var firmwareBusy: Bool { panel == .firmware && firmware.busy }
     @Published var statusText = ""
@@ -49,8 +54,10 @@ enum ReadPhase { case idle, fetching, waiting, paused, partial, ready }
     private var checkEpoch = UUID()
     private var generation = UUID()
     private var identity: UpdaterIdentity?
-    private var expectedAddress = ""
+    private(set) var expectedAddress = ""
+    private(set) var profileUnavailable = false
     private let file: URL?
+    private let loadIdentity: () throws -> UpdaterIdentity?
     private let storeIdentity: (UpdaterIdentity) throws -> Void
     private let engine: EngineClient
     var imported: UpdaterIdentity?
@@ -62,31 +69,39 @@ enum ReadPhase { case idle, fetching, waiting, paused, partial, ready }
 
     /// Restore the same identity on every launch. Never generate a replacement silently.
     init(
-        file: URL?, loadIdentity: () throws -> UpdaterIdentity? = Vault.load,
+        file: URL?, loadIdentity: @escaping () throws -> UpdaterIdentity? = Vault.load,
         storeIdentity: @escaping (UpdaterIdentity) throws -> Void = Vault.insert, client: EngineClient? = nil
     ) {
         self.file = file
+        telemetryStore = TelemetryStore(profile: file)
+        self.loadIdentity = loadIdentity
         self.storeIdentity = storeIdentity
         engine =
             client
             ?? EngineClient(
                 storage: (file ?? Self.location).deletingLastPathComponent()
                     .appendingPathComponent("Network", isDirectory: true))
-        var profileFailed = false
         if let file {
             do {
                 profile = try Profile.load(file)
                 expectedAddress = profile.identity
                 profile.identity = ""
-            } catch { profileFailed = true }
+                if profile.identityFile != nil {
+                    identityStorage = .file
+                    return
+                }
+            } catch {
+                profileUnavailable = true
+                issue = "Could not read the saved configuration. Check your profile and reopen the app."
+                return
+            }
         }
         do {
             guard let key = try loadIdentity() else {
                 if !expectedAddress.isEmpty { throw VaultError.missing }
                 return
             }
-            activate(key, persist: !profileFailed)
-            if profileFailed { issue = "Could not read the saved configuration. Set up your connection again." }
+            try activate(key, identityFile: nil, persist: expectedAddress.isEmpty)
         } catch { issue = error.localizedDescription }
     }
 
@@ -94,13 +109,13 @@ enum ReadPhase { case idle, fetching, waiting, paused, partial, ready }
     var node: Device { hasNode ? profile.nodes[profile.current] : Device(id: "") }
     var reading: Bool { phase == .fetching || phase == .waiting }
     var editingLink: Bool { profile.configured && hasNode }
-    var canNavigate: Bool { identity != nil && panel == nil && !managingKey && !connecting && changes.isEmpty && !reading }
+    var canNavigate: Bool { identity != nil && panel == nil && !managingKey && !connecting && changes.isEmpty && !reading && telemetryRequest == nil }
     var modified: [Field] { fields.filter { changes[$0.id] != nil } }
     var totalBytes: Int { modified.reduce(0) { $0 + $1.size(changes[$1.id] ?? "") } }
     var readyToSend: Bool {
         !changes.isEmpty && problem == nil && modified.count == changes.count
             && modified.allSatisfy { received.contains($0.id) && !unsupported.contains($0.id) } && !reading
-            && !connecting && hasNode && panel != .sending
+            && !connecting && hasNode && panel != .sending && telemetryRequest == nil
     }
     var problem: String? {
         if totalBytes > 268 { return "Over 268 bytes. Send fewer changes at once." }
@@ -120,8 +135,8 @@ enum ReadPhase { case idle, fetching, waiting, paused, partial, ready }
         return entries.filter { $0.hasPrefix("cu.") }.sorted().map { "/dev/" + $0 }
     }
 
-    /// Persist only the profile, separate from the login keychain.
-    private func save() {
+    /// Keep connection details separate from the private updater and its passphrase.
+    func save() {
         guard let file, !profile.identity.isEmpty else { return }
         do { try profile.persist(to: file) } catch {
             issue = "Could not save your profile. Check Application Support permissions."
@@ -138,40 +153,87 @@ enum ReadPhase { case idle, fetching, waiting, paused, partial, ready }
         }
     }
 
-    /// Keep a Keychain identity usable even if the cached profile was removed.
-    private func activate(_ key: UpdaterIdentity, persist: Bool = true) {
+    /// Commit the location before enabling navigation. Switching storage keeps the current session and drafts.
+    private func activate(_ key: UpdaterIdentity, identityFile: String?, persist: Bool) throws {
+        guard !profileUnavailable, expectedAddress.isEmpty || expectedAddress == key.address else {
+            throw VaultError.mismatch
+        }
+        var updated = profile
+        updated.identity = key.address
+        updated.identityFile = identityFile
+        if persist, let file {
+            do { try updated.persist(to: file) } catch { throw VaultError.profile }
+        }
+        profile = updated
+        identityStorage = identityFile == nil ? .keychain : .file
+        guard identity == nil else { return }
         identity = key
-        if key.address != expectedAddress { profile = Profile() }
-        profile.identity = key.address
+        expectedAddress = key.address
         issue = ""
         discardImport()
         connection = profile.link
         page = !profile.configured ? .welcome : (hasNode ? .settings : .add)
-        if persist { save() }
         if page == .settings { read() }
     }
 
+    /// Save a new or restored identity, or copy the existing one without replacing any previous key.
+    private func saveUpdater(
+        in storage: IdentityStorage, chooseFile: IdentityFileChoice, key: () throws -> UpdaterIdentity
+    ) throws {
+        switch storage {
+        case .file:
+            guard let (url, password) = try chooseFile() else { return }
+            guard password.count >= 12 else { throw VaultError.passphrase }
+            let updater = try key()
+            try Backup.save(Backup.seal(updater, password: password), to: url)
+            try activate(updater, identityFile: url.path, persist: true)
+        case .keychain:
+            let updater = try key()
+            if let existing = try loadIdentity() {
+                guard existing.material == updater.material else { throw VaultError.keychainConflict }
+            } else {
+                try storeIdentity(updater)
+            }
+            try activate(updater, identityFile: nil, persist: true)
+        }
+    }
+
+    /// Stage a choice during onboarding. After activation, migrate only the shared updater.
+    func selectIdentityStorage(_ storage: IdentityStorage, chooseFile: IdentityFileChoice = { nil }) throws {
+        guard !profileUnavailable, storage != identityStorage else { return }
+        guard let identity else {
+            guard profile.identityFile == nil else { throw VaultError.missing }
+            identityStorage = storage
+            return
+        }
+        try saveUpdater(in: storage, chooseFile: chooseFile) { identity }
+    }
+
+    /// Only a verified encrypted copy of the saved updater can unlock or relocate a file profile.
+    func unlockIdentity(from url: URL, password: String) throws {
+        guard identity == nil, let path = profile.identityFile else { throw VaultError.missing }
+        let key = try Backup.open(Backup.read(from: url), password: password)
+        try activate(key, identityFile: url.path, persist: path != url.path)
+    }
+
     /// Install a new identity only if there is no previous updater to recover.
-    func createIdentity() {
-        guard identity == nil else { return }
+    func createIdentity(chooseFile: IdentityFileChoice = { nil }) {
+        guard identity == nil, !profileUnavailable else { return }
         do {
             guard expectedAddress.isEmpty else { throw VaultError.missing }
-            let key = try UpdaterIdentity()
-            try storeIdentity(key)
-            activate(key)
+            try saveUpdater(in: identityStorage, chooseFile: chooseFile) { try UpdaterIdentity() }
         } catch { issue = error.localizedDescription }
     }
 
     /// Commit the chosen backup after the user checks its public destination.
-    func restoreIdentity() {
-        guard let imported, identity == nil else { return }
+    func restoreIdentity(chooseFile: IdentityFileChoice = { nil }) {
+        guard let imported, identity == nil, !profileUnavailable, profile.identityFile == nil else { return }
         guard expectedAddress.isEmpty || expectedAddress == imported.address else {
             issue = "This backup does not match your saved updater address."
             return
         }
         do {
-            try storeIdentity(imported)
-            activate(imported)
+            try saveUpdater(in: identityStorage, chooseFile: chooseFile) { imported }
         } catch { issue = error.localizedDescription }
     }
 
@@ -196,7 +258,7 @@ enum ReadPhase { case idle, fetching, waiting, paused, partial, ready }
         message("Release public key copied")
     }
 
-    /// Drop backup material on cancellation or after saving to Keychain.
+    /// Drop imported material on cancellation or after saving the selected identity.
     func discardImport() {
         imported = nil
         restored = ""
@@ -367,6 +429,10 @@ enum ReadPhase { case idle, fetching, waiting, paused, partial, ready }
         profile.nodes[profile.current].friendlyName = nodeDraft.alias
         panel = nil
         if corrected {
+            forgetTelemetry(for: node.id)
+            profile.nodes[profile.current].telemetryInterval = nil
+            profile.nodes[profile.current].telemetryLastRequest = nil
+            profile.nodes[profile.current].telemetryLastAttempt = nil
             profile.nodes[profile.current].id = nodeDraft.destination
             select(profile.current)
         } else {
@@ -388,6 +454,7 @@ enum ReadPhase { case idle, fetching, waiting, paused, partial, ready }
     func removeNode() {
         guard panel == .remove, hasNode, !reading, changes.isEmpty else { return }
         panel = nil
+        forgetTelemetry(for: node.id)
         profile.nodes.remove(at: profile.current)
         profile.current = 0
         received = []
@@ -437,7 +504,8 @@ enum ReadPhase { case idle, fetching, waiting, paused, partial, ready }
 
     /// Prioritize the selected section and request only unanswered keys on resume.
     func read(resume: Bool = false) {
-        guard let identity, hasNode, !reading, panel == nil, !connecting, resume || changes.isEmpty else { return }
+        guard let identity, hasNode, !reading, panel == nil, !connecting, telemetryRequest == nil,
+              resume || changes.isEmpty else { return }
         if !resume {
             received = []
             unsupported = []
@@ -532,10 +600,28 @@ enum ReadPhase { case idle, fetching, waiting, paused, partial, ready }
         engine.cancel()
     }
 
+    /// Use the same authenticated session as settings and firmware, one operation at a time.
+    func fetchTelemetry(_ address: String, update: @escaping EngineClient.Update) async throws -> EngineReply {
+        guard let identity else { throw VaultError.missing }
+        try await engine.connect(identity: identity, link: profile.link, update: update)
+        try Task.checkCancellation()
+        return try await engine.request(EngineCommand(op: "telemetry", node: address), seconds: 600, update: update)
+    }
+
+    /// Interrupt only a telemetry request, never a firmware transaction or a settings trial.
+    func stopTelemetry() {
+        guard telemetryRequest != nil, telemetryRequest?.stopping == false else { return }
+        telemetryRequest?.stopping = true
+        telemetryTask?.cancel()
+        engine.cancel()
+    }
+
     /// Release resources after the quit decision is final.
     func close() {
         generation = UUID()
         firmwareTask?.cancel()
+        telemetryTask?.cancel()
+        telemetryRequest = nil
         engine.shutdown()
     }
 }

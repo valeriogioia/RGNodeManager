@@ -244,14 +244,22 @@ struct SettingsView: View {
             NodeSidebar()
             RailLine()
             VStack(alignment: .leading, spacing: 0) {
-                ReadHeader().padding(.bottom, size.short ? 10 : (size.roomy ? 18 : 14))
-                ScrollView {
-                    VStack(alignment: .leading, spacing: size.short ? 12 : (size.roomy ? 30 : 22)) {
-                        ForEach(visible, id: \.title) { block in BlockView(block: block) }
-                    }.padding(.bottom, 24)
-                }.id(m.section)
-                Line()
-                footer
+                if m.section == .telemetry {
+                    TelemetryPanel().id(m.node.id)
+                } else {
+                    if m.telemetryRequest != nil { TelemetryWaiting().padding(.bottom, 10) }
+                    ReadHeader().padding(.bottom, size.short ? 10 : (size.roomy ? 18 : 14))
+                        .disabled(m.telemetryRequest != nil)
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: size.short ? 12 : (size.roomy ? 30 : 22)) {
+                            ForEach(visible, id: \.title) { block in BlockView(block: block) }
+                        }.padding(.bottom, 24)
+                    }.id(m.section)
+                }
+                if m.section != .telemetry || !m.changes.isEmpty {
+                    Line()
+                    footer
+                }
             }.padding(.horizontal, 28).padding(.top, size.short ? 14 : 22).padding(.bottom, 18)
         }
     }
@@ -310,7 +318,7 @@ struct PanelView: View {
             case .remove:
                 Heading("Remove node?")
                 Text(
-                    "This removes \(m.node.name) and its cached settings from this Mac. The board keeps its configuration."
+                    "This removes \(m.node.name), its settings cache and its telemetry history from this Mac. The board keeps its configuration."
                 )
                 .foregroundStyle(Color.pale).fixedSize(horizontal: false, vertical: true)
                 AddressRow(address: m.node.id)

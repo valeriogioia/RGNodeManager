@@ -23,7 +23,7 @@ swift test
 .build/venv/bin/python -m unittest discover -s tools -v
 ```
 
-`tools/gen_vectors.py` prints the deterministic `SAMPLE` and `FIRMWARE` fixtures for `Engine/test_protocol.py` and `Engine/test_firmware.py`. It uses synthetic counters and independent byte layouts. For a protocol change, compare the generated frames with the [RGNode wire specification](https://github.com/lucamartinetti/RGNode/blob/main/FIRMWARE_UPDATE.md) and update the fixture. The Python integration suite starts isolated Reticulum processes on loopback with fresh keys. Only the test peers reduce the work factor of their announces. Physical radio behavior, propagation delays, Keychain prompts and firmware rollback on an actual device require separate checks.
+`tools/gen_vectors.py` prints the deterministic `SAMPLE`, `FIRMWARE` and `TELEMETRY` fixtures for the protocol, firmware and telemetry tests. It uses synthetic counters and independent byte layouts. For a protocol change, compare the generated frames with the [RGNode wire specification](https://github.com/lucamartinetti/RGNode/blob/main/FIRMWARE_UPDATE.md) and update the fixture. The Python integration suite starts isolated Reticulum processes on loopback with fresh keys. Only the test peers reduce the work factor of their announces. Physical radio behavior, propagation delays, Keychain prompts and firmware rollback on an actual device require separate checks.
 
 ## Manager releases
 
@@ -83,7 +83,7 @@ The second command submits the signed app to Apple, waits for a decision, attach
 
 - `Sources/RGNodeManager` contains the SwiftUI screens, Keychain access, profile, draft and connection lifecycles. The TCP test uses Network.framework. It measures the connection handshake only.
 - `Engine/launcher.py` is the frozen entry point. With no arguments it starts the network engine. With `--release-key` it runs `Engine/release_key.py` once without starting Reticulum or LXMF.
-- `Engine/engine.py` owns one Reticulum instance per process. Communication with the app uses bounded JSON lines over private stdin and stdout. Startup passes the identity through this pipe. The helper accepts `start`, `read`, `set`, `firmwareInfo`, `firmwarePrepare`, `firmwareInstall`, `cancel` and `shutdown`. Requests and events share a UUID. The app ignores late events for stale operations or processes.
+- `Engine/engine.py` owns one Reticulum instance per process. Communication with the app uses bounded JSON lines over private stdin and stdout. Startup passes the identity through this pipe. The helper accepts `start`, `read`, `set`, `telemetry`, `firmwareInfo`, `firmwarePrepare`, `firmwareInstall`, `cancel` and `shutdown`. Requests and events share a UUID. The app ignores late events for stale operations or processes.
 - `Engine/protocol.py` encodes and decodes RGNode settings, enforces ranges and transaction size, and tracks command tickets. Replies must be signed for this local destination by the selected LXMF source. The transport checks the custom type, payload type and bounds before forwarding a frame.
 - For a read, request an ordered list of field IDs, consume each returned prefix and request the remaining suffix. A missing reply leaves the completed pages intact. An unsupported field counts as checked. Cached data is unavailable for editing until refreshed.
 - A write starts with a status query. The engine submits the changed fields under a fresh ticket, waits for the matching trial, reads the changed fields back and confirms the same change ID. For credentials, the node exposes presence only. Cancellation during a trial requests rollback when possible. A lost final reply can leave the outcome unknown. Check the node before retrying.
@@ -96,9 +96,17 @@ The fast schedule is limited to the status query. Write and confirmation command
 
 ## Local data
 
-The login Keychain holds the updater identity. An exported `.rgbackup` contains a version header, a 16-byte salt, a random nonce, the AES-GCM ciphertext and tag. PBKDF2-HMAC-SHA256 with 600,000 iterations derives a 256-bit key. A raw Reticulum identity has 64 bytes with no integrity metadata. Check its displayed address before completing restoration.
+The shared updater identity defaults to the login Keychain. File storage records only the path and public address in the profile. Manager skips the updater Keychain lookup, requires the file passphrase on launch and checks the address before connecting. Changing storage preserves the earlier copy. New encrypted files are created exclusively with mode 0600. A `.rgbackup` contains a version header, a 16-byte salt, a random nonce, the AES-GCM ciphertext and tag. PBKDF2-HMAC-SHA256 with 600,000 iterations derives a 256-bit key. A raw Reticulum identity has 64 bytes with no integrity metadata. Check its displayed address before completing restoration.
 
 The profile is in `~/Library/Application Support/RGNode Manager/profile.json`. The adjacent `Network` directory holds generated Reticulum configuration and runtime state. The identity backup covers only the updater identity. Protect both the profile and runtime state. Never include these paths' contents in bug reports.
+
+## Telemetry over LXMF
+
+The `telemetry` command takes a saved node's LXMF destination. After discovery, the engine sends a single signed Sideband telemetry request over an opportunistic packet. It reports step 1 on transmission, waits up to 120 seconds and never retries a request automatically. Both endpoints must have a return route. Manager enforces a one-minute cooldown independently for each node. A later scheduled poll starts a separate request.
+
+The bridge accepts a signed reply for the current requester and node inside the active time window. It checks the packed object length, sensor and metric types. The result includes `duration` in seconds, optional `batteryPercent` and `telemetry`, a dictionary of decimal metric IDs and integer values. See the [firmware metric table](https://github.com/lucamartinetti/RGNode/blob/v2.0.7/TELEMETRY.md#the-values) for units. Connection status uses the flags in metric 4. Missing sensors stay absent.
+
+Each saved node has an optional interval and timestamps in the profile. The scheduler checks for the oldest due node every 15 seconds on the settings screen and shares the same single-request gate as manual reads. It skips busy sessions and nodes without known requester access. The adjacent `Telemetry` directory holds at most 2,880 results per updater and node in separate JSON files. Failed attempts have no measurements. CSV exports use UTC timestamps and include both scaled chart columns and raw metrics.
 
 ## Firmware updates over LXMF
 

@@ -44,15 +44,68 @@ extension Manager {
         return (entry.stringValue, release && prompt.suppressionButton?.state == .on)
     }
 
+    /// Gather a local destination and confirmed passphrase without retaining either in a view.
+    func chooseIdentityFile(forStorage: Bool = true) throws -> (url: URL, password: String)? {
+        let destination = NSSavePanel()
+        destination.title = forStorage ? "Save encrypted LXMF identity" : "Back up LXMF identity"
+        destination.message = forStorage
+            ? "Choose a new file on this Mac for all nodes. You’ll need its passphrase each time you open the app."
+            : "Choose a new file and keep this backup somewhere safe."
+        if forStorage && !profile.identity.isEmpty {
+            destination.message += " Your existing Keychain item will stay in place."
+        }
+        destination.nameFieldStringValue = forStorage ? "RGNode Updater.rgbackup" : "RGNode Manager.rgbackup"
+        destination.canCreateDirectories = true
+        if let type = UTType(filenameExtension: "rgbackup") { destination.allowedContentTypes = [type] }
+        guard destination.runModal() == .OK, let url = destination.url else { return nil }
+        guard !FileManager.default.fileExists(atPath: url.path) else { throw VaultError.fileExists }
+        guard let password = try passphrase(export: true)?.password else { return nil }
+        return (url, password)
+    }
+
+    /// Confirm changes affecting all nodes, keeping the previous file or Keychain item intact.
+    func chooseIdentityStorage(_ storage: IdentityStorage) {
+        guard storage != identityStorage, !managingKey else { return }
+        managingKey = true
+        defer { managingKey = false }
+        if !profile.identity.isEmpty && storage == .keychain {
+            let prompt = NSAlert()
+            prompt.messageText = "Use Mac Keychain for all nodes?"
+            prompt.informativeText = "This Mac will unlock the same LXMF identity automatically. Your encrypted file will stay in place."
+            prompt.addButton(withTitle: "Use Mac Keychain")
+            prompt.addButton(withTitle: "Cancel")
+            guard prompt.runModal() == .alertFirstButtonReturn else { return }
+        }
+        do {
+            try selectIdentityStorage(storage) { try chooseIdentityFile() }
+        } catch { NSAlert(error: error).runModal() }
+    }
+
+    /// Offer a second copy if the saved file moved. Never attempt a Keychain fallback.
+    func requestIdentityUnlock(locate: Bool = false) {
+        guard let path = profile.identityFile else { return }
+        var url = URL(fileURLWithPath: path)
+        if locate {
+            let panel = NSOpenPanel()
+            panel.title = "Locate encrypted LXMF identity"
+            panel.message = "Choose the moved .rgbackup file or another encrypted copy of the same identity."
+            panel.canChooseDirectories = false
+            panel.allowsMultipleSelection = false
+            guard panel.runModal() == .OK, let selected = panel.url else { return }
+            url = selected
+        }
+        do {
+            guard FileManager.default.fileExists(atPath: url.path) else { throw VaultError.read }
+            guard let password = try passphrase(export: false)?.password else { return }
+            try unlockIdentity(from: url, password: password)
+        } catch { issue = error.localizedDescription }
+    }
+
     /// Export only encrypted identity data to a user-selected file.
     func backup() {
-        let destination = NSSavePanel()
-        destination.nameFieldStringValue = "RGNode Manager.rgbackup"
-        if let type = UTType(filenameExtension: "rgbackup") { destination.allowedContentTypes = [type] }
-        guard destination.runModal() == .OK, let url = destination.url else { return }
         do {
-            guard let password = try passphrase(export: true)?.password else { return }
-            try exportIdentity(password: password).write(to: url, options: .atomic)
+            guard let (url, password) = try chooseIdentityFile(forStorage: false) else { return }
+            try Backup.save(exportIdentity(password: password), to: url)
             message("Encrypted backup saved")
         } catch { NSAlert(error: error).runModal() }
     }
@@ -65,15 +118,9 @@ extension Manager {
         guard panel.runModal() == .OK, let url = panel.url else { return }
         discardImport()
         do {
-            let resource = try url.resourceValues(forKeys: [.fileSizeKey, .isRegularFileKey])
-            guard resource.isRegularFile == true, resource.fileSize == 64 || resource.fileSize == Backup.size else {
-                throw VaultError.invalid
-            }
-            let file = try FileHandle(forReadingFrom: url)
-            defer { try? file.close() }
-            let data = try file.read(upToCount: Backup.size + 1) ?? Data()
+            let data = try Backup.read(from: url, allowRaw: true)
             let preview: UpdaterIdentity
-            if data.count == 64 && url.pathExtension.lowercased() != "rgbackup" && !data.starts(with: Backup.header) {
+            if data.count == 64 {
                 preview = try UpdaterIdentity(material: data)
             } else {
                 guard let password = try passphrase(export: false)?.password else { return }

@@ -32,6 +32,9 @@ struct EngineReply: Decodable, Sendable {
     var fraction: Double?
     var firmware: FirmwareInfo?
     var patch: FirmwarePatch?
+    var telemetry: [String: Int64]?
+    var duration: Double?
+    var batteryPercent: Double?
 }
 
 enum EngineFailure: LocalizedError {

@@ -85,6 +85,9 @@ struct Device: Codable, Identifiable {
     var settings = [String: String]()
     var lastRead: Date?
     var friendlyName: String?
+    var telemetryInterval: Int?
+    var telemetryLastRequest: Date?
+    var telemetryLastAttempt: Date?
     var canCorrectAddress: Bool { settings.isEmpty && lastRead == nil }
     var name: String {
         if let friendlyName, !friendlyName.isEmpty { return friendlyName }
@@ -95,6 +98,8 @@ struct Device: Codable, Identifiable {
 
 struct Profile: Codable {
     var identity = ""
+    /// Only the path is persisted. Profiles without it use the original login Keychain item.
+    var identityFile: String?
     var releasePublicKey: String?
     var link = LinkConfig()
     var configured = false
@@ -103,8 +108,13 @@ struct Profile: Codable {
 
     /// Validate persisted selections before opening any network resource.
     static func load(_ file: URL) throws -> Profile {
-        guard FileManager.default.fileExists(atPath: file.path) else { return Profile() }
-        var profile = try JSONDecoder().decode(Self.self, from: Data(contentsOf: file))
+        let data: Data
+        do { data = try Data(contentsOf: file) }
+        catch CocoaError.fileReadNoSuchFile { return Profile() }
+        var profile = try JSONDecoder().decode(Self.self, from: data)
+        if let path = profile.identityFile {
+            guard path.hasPrefix("/"), !path.utf8.contains(0) else { throw VaultError.invalid }
+        }
         guard validHash(profile.identity), !profile.configured || profile.link.valid,
             profile.nodes.isEmpty || profile.nodes.indices.contains(profile.current),
             profile.nodes.allSatisfy({ validHash($0.id) && $0.id != profile.identity }),

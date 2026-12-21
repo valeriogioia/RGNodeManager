@@ -1,5 +1,6 @@
 import CommonCrypto
 import CryptoKit
+import Darwin
 import Foundation
 import Security
 
@@ -33,6 +34,7 @@ struct UpdaterIdentity: Sendable, CustomStringConvertible, CustomDebugStringConv
 enum VaultError: LocalizedError {
     case keychain(OSStatus)
     case missing, invalid, derivation, passphrase
+    case mismatch, keychainConflict, fileExists, read, write, profile
     var errorDescription: String? {
         switch self {
         case .keychain(let status):
@@ -41,9 +43,21 @@ enum VaultError: LocalizedError {
         case .invalid: return "Invalid identity, damaged backup or incorrect passphrase."
         case .derivation: return "Could not protect this backup."
         case .passphrase: return "Use at least 12 characters and enter the same passphrase twice."
+        case .mismatch: return "This identity does not match your saved updater address."
+        case .keychainConflict: return "Keychain contains a different updater. Neither identity was changed."
+        case .fileExists: return "Choose a new filename. Existing identity files can’t be replaced."
+        case .read: return "Can’t open the identity file. Check its location and permissions or choose another copy."
+        case .write: return "Could not save the encrypted identity. Choose a new file in a writable folder."
+        case .profile: return "Could not save your storage choice. Keep any new backup and check Application Support permissions."
         }
     }
 }
+
+/// One storage choice applies to the updater shared by every saved node.
+enum IdentityStorage { case keychain, file }
+
+/// Request the destination before generating a new identity. Cancellation returns nil.
+typealias IdentityFileChoice = () throws -> (url: URL, password: String)?
 
 struct Vault {
     /// Identify only this application's local keychain item.
@@ -81,6 +95,50 @@ struct Vault {
 enum Backup {
     static let header = Data("RGNID01".utf8)
     static let size = header.count + 16 + 12 + 64 + 16
+
+    /// Read a bounded regular file. Only explicit imports may accept raw Reticulum keys.
+    static func read(from url: URL, allowRaw: Bool = false) throws -> Data {
+        guard url.isFileURL else { throw VaultError.read }
+        let fd = Darwin.open(url.path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
+        guard fd >= 0 else { throw VaultError.read }
+        let file = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+        defer { try? file.close() }
+        var info = stat()
+        guard fstat(fd, &info) == 0, info.st_mode & S_IFMT == S_IFREG,
+            info.st_size == size || (allowRaw && info.st_size == 64),
+            let data = try file.read(upToCount: size + 1), data.count == info.st_size
+        else { throw VaultError.invalid }
+        if data.count == 64 {
+            guard url.pathExtension.lowercased() != "rgbackup", !data.starts(with: header) else {
+                throw VaultError.invalid
+            }
+        } else if !data.starts(with: header) {
+            throw VaultError.invalid
+        }
+        return data
+    }
+
+    /// Create a private backup exclusively, including when a symlink already occupies the destination.
+    static func save(_ encrypted: Data, to url: URL) throws {
+        guard url.isFileURL, url.pathExtension.lowercased() == "rgbackup",
+            encrypted.count == size, encrypted.starts(with: header)
+        else { throw VaultError.write }
+        let fd = Darwin.open(url.path, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0o600)
+        guard fd >= 0 else { throw errno == EEXIST ? VaultError.fileExists : VaultError.write }
+        let file = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+        do {
+            var info = stat()
+            guard fstat(fd, &info) == 0, info.st_uid == geteuid(), info.st_mode & 0o777 == 0o600 else {
+                throw VaultError.write
+            }
+            try file.write(contentsOf: encrypted)
+            try file.synchronize()
+            try file.close()
+        } catch {
+            try? file.close()
+            throw VaultError.write
+        }
+    }
 
     /// Derive an AES key from a password and independent salt for each backup.
     private static func derive(_ password: String, salt: Data) throws -> SymmetricKey {

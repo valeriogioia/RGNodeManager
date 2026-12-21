@@ -148,7 +148,10 @@ struct Welcome: View {
                 }
                 ScrollView {
                     VStack(alignment: .leading, spacing: 18) {
-                        if m.page == .restore {
+                        if m.profileUnavailable {
+                            Heading("Profile unavailable")
+                            Note("Check your saved configuration and reopen the app. Your identity and nodes have been left unchanged.", "lock")
+                        } else if m.page == .restore {
                             restore
                         } else if !m.profile.identity.isEmpty {
                             Heading("Identity & release key")
@@ -156,21 +159,31 @@ struct Welcome: View {
                             Action("Continue to connection", "arrow.right", .primary, 46, wide: true) {
                                 m.openConnection()
                             }.keyboardShortcut(.defaultAction)
+                        } else if let path = m.profile.identityFile {
+                            unlock(URL(fileURLWithPath: path))
                         } else {
-                            Heading("Set up your identity")
-                            Text("Use a local LXMF identity to read and change your RGNode settings.")
-                                .foregroundStyle(Color.pale).font(.system(size: geo.size.width > 1200 ? 23 : 19))
-                                .lineSpacing(4).fixedSize(horizontal: false, vertical: true)
+                            if m.expectedAddress.isEmpty {
+                                Heading("Set up your identity")
+                                Text("Use a local LXMF identity to read and change your RGNode settings.")
+                                    .foregroundStyle(Color.pale).font(.system(size: geo.size.width > 1200 ? 23 : 19))
+                                    .lineSpacing(4).fixedSize(horizontal: false, vertical: true)
+                                IdentityStoragePicker()
+                            } else {
+                                Heading("Recover your identity")
+                                Note("Restore the identity for this updater address to keep your saved nodes.", "lock")
+                                AddressRow(address: m.expectedAddress)
+                            }
                             VStack(spacing: 13) {
-                                Action("Create new identity", "key", .primary, 54, wide: true) {
-                                    m.createIdentity()
+                                if m.expectedAddress.isEmpty {
+                                    Action("Create new identity", "key", .primary, 54, wide: true) {
+                                        m.createIdentity { try m.chooseIdentityFile() }
+                                    }
                                 }
                                 Action("Restore from backup", "folder", .outline, 54, wide: true) {
                                     m.issue = ""
                                     m.page = .restore
                                 }
                             }.padding(.vertical, 10)
-                            Note("Your identity loads automatically on this Mac. Once it’s ready, you can generate or restore a firmware release key here.", "lock")
                         }
                     }
                     .disabled(m.connecting || m.managingKey)
@@ -180,6 +193,22 @@ struct Welcome: View {
                 }
             }.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
         }.clipped()
+    }
+
+    /// Ask for the saved file on launch without accessing the network or the login Keychain.
+    @ViewBuilder private func unlock(_ file: URL) -> some View {
+        Heading("Unlock your identity")
+        Note("Enter the file passphrase to use this LXMF identity for all nodes.", "lock")
+        Label(file.lastPathComponent, systemImage: "lock.doc")
+            .lineLimit(1).truncationMode(.middle).help(file.path)
+        AddressRow(address: m.expectedAddress)
+        Action("Unlock identity…", "key", .primary, 48, wide: true) {
+            m.requestIdentityUnlock()
+        }.keyboardShortcut(.defaultAction)
+        Action("Locate encrypted file…", "folder", .outline, 48, wide: true) {
+            m.requestIdentityUnlock(locate: true)
+        }
+        Note("If you moved the file, choose its new location or another encrypted copy of the same identity.")
     }
 
     @ViewBuilder private var restore: some View {
@@ -204,7 +233,10 @@ struct Welcome: View {
                 Color.navy, in: RoundedRectangle(cornerRadius: 7))
             Note("Check your updater address before restoring.", "checkmark.circle", .ok)
             AddressRow(address: m.restored)
-            Action("Restore identity", "arrow.counterclockwise", .primary, 48, wide: true) { m.restoreIdentity() }
+            IdentityStoragePicker()
+            Action("Restore identity", "arrow.counterclockwise", .primary, 48, wide: true) {
+                m.restoreIdentity { try m.chooseIdentityFile() }
+            }
         }
     }
 }
@@ -250,6 +282,7 @@ struct AddNode: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
                     NodeDetailsFields()
+                    IdentityStoragePicker()
                     Band("Board authorization", "key").padding(.top, 10)
                     Caption("Updater 1 · LXMF address")
                     HStack {

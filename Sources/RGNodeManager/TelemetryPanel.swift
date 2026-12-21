@@ -1,0 +1,265 @@
+import SwiftUI
+
+private enum TelemetryTab: String, CaseIterable {
+    case overview = "Overview"
+    case traffic = "Radio & traffic"
+    case history = "History"
+    case setup = "Setup"
+}
+
+/// Keep the last reading visible while a separate signed LXMF exchange is in progress.
+struct TelemetryPanel: View {
+    @EnvironmentObject var m: Manager
+    @Environment(\.managerSize) var size
+    @State private var tab = TelemetryTab.overview
+
+    private var samples: [TelemetrySample] { m.telemetryLog.address == m.node.id ? m.telemetryLog.samples : [] }
+    private var last: TelemetrySample? { samples.last { $0.failure == nil } }
+    private var authorized: Bool { m.node.allowsTelemetry(from: m.profile.identity) }
+    private var needsSetup: Bool { m.telemetrySetupKnown && !authorized }
+    private var airtimeLimit: Double? {
+        guard m.received.contains("air60"), let raw = m.node.settings["air60"],
+              let value = Double(raw), (0...25).contains(value) else { return nil }
+        return value
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: size.short ? 10 : 15) {
+            VStack(alignment: .leading, spacing: 5) {
+                HStack {
+                    Heading("Telemetry")
+                    Spacer()
+                    actions
+                }
+                status
+            }
+            ViewThatFits(in: .horizontal) {
+                HStack {
+                    tabs.fixedSize()
+                    Spacer(minLength: 16)
+                    autoRead.fixedSize()
+                }
+                HStack {
+                    tabs
+                    Spacer(minLength: 8)
+                    intervalMenu.fixedSize()
+                }
+            }
+            if m.telemetryRequest != nil { TelemetryWaiting() }
+            ScrollView {
+                VStack(alignment: .leading, spacing: 14) {
+                    if m.telemetryRequest == nil && m.telemetryLog.address == m.node.id && !m.telemetryLog.issue.isEmpty {
+                        Note(m.telemetryLog.issue, "exclamationmark.triangle", .amber)
+                    } else if m.telemetryRequest == nil, let failure = samples.last?.failure {
+                        Note("Last request: \(failure). Check the connection and the requester address in Setup.",
+                             "exclamationmark.triangle", .amber)
+                    }
+                    content
+                }.padding(1).frame(maxWidth: .infinity, alignment: .leading).padding(.bottom, 12)
+            }.id(tab)
+        }
+        .task(id: m.node.id) {
+            await m.loadTelemetryHistory()
+            if needsSetup && last == nil { tab = .setup }
+        }
+    }
+
+    private var tabs: some View {
+        HStack(spacing: 2) {
+            ForEach(TelemetryTab.allCases, id: \.self) { item in
+                Button {
+                    tab = item
+                } label: {
+                    Text(item.rawValue)
+                        .font(.system(size: 14, weight: tab == item ? .semibold : .medium))
+                        .lineLimit(1).minimumScaleFactor(0.9)
+                        .foregroundStyle(tab == item ? Color.white : .pale)
+                        .padding(.horizontal, size.width < 1080 ? 11 : 17).frame(height: 32)
+                        .background(tab == item ? Color.fine : Color.clear, in: RoundedRectangle(cornerRadius: 7))
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(tab == item ? .isSelected : [])
+            }
+        }.padding(3).background(Color(rgb: 0x0F1125), in: RoundedRectangle(cornerRadius: 9))
+    }
+
+    @ViewBuilder private var actions: some View {
+        if m.reading {
+            Action("Stop settings read", "stop", .outline, 36) { m.stopRead() }
+        } else if let request = m.telemetryRequest {
+            Action(request.stopping ? "Stopping…" : "Stop request", "stop.circle", .outline, 36) {
+                m.stopTelemetry()
+            }.disabled(request.stopping)
+        } else if needsSetup && tab != .setup && (last != nil || tab == .history) {
+            Action("Set up telemetry", "gearshape", .outline, 36) { tab = .setup }
+        } else if !needsSetup {
+            TimelineView(.periodic(from: .now, by: 1)) { tick in
+                let seconds = TelemetrySchedule.cooldown(for: m.node, now: tick.date)
+                Action(seconds > 0 ? "Read in \(seconds) s" : "Read via LXMF",
+                       "arrow.triangle.2.circlepath", .outline, 36) {
+                    m.readTelemetry()
+                }
+                .disabled(!m.canPollTelemetry || seconds > 0)
+                .help(seconds > 0 ? "Allow a minute between requests." : "Request a signed reading from this node.")
+            }
+        }
+    }
+
+    private var status: some View {
+        HStack(spacing: 9) {
+            if m.reading {
+                ProgressView().controlSize(.small)
+                Text(m.statusText.isEmpty ? "Reading settings…" : m.statusText).foregroundStyle(Color.pale)
+            } else if let reading = last {
+                Label {
+                    Text("Last reply \(reading.date.formatted(date: .abbreviated, time: .standard))")
+                } icon: {
+                    Image(systemName: "checkmark.circle.fill").foregroundStyle(Color.ok)
+                }
+                Text("·  Reply in \(TelemetryMeasure.reply.text(in: reading))").foregroundStyle(Color.pale)
+            } else if m.telemetryLog.loading {
+                Text("Opening local history…").foregroundStyle(Color.pale)
+            } else if needsSetup {
+                Label("Setup required", systemImage: "exclamationmark.circle").foregroundStyle(Color.amber)
+            } else {
+                Label("No readings yet", systemImage: "clock").foregroundStyle(Color.pale)
+            }
+        }.font(.system(size: 14, weight: .medium)).lineLimit(2).fixedSize(horizontal: false, vertical: true)
+    }
+
+    private var autoRead: some View {
+        HStack(spacing: 10) {
+            Text("Auto-read").foregroundStyle(Color.pale)
+            intervalMenu
+        }
+    }
+
+    private var intervalMenu: some View {
+        Menu {
+            Button("Off") { m.setTelemetryInterval(nil) }
+            ForEach(TelemetrySchedule.intervals, id: \.self) { seconds in
+                Button(intervalTitle(seconds)) { m.setTelemetryInterval(seconds) }
+                    .disabled(!authorized)
+            }
+        } label: {
+            TelemetryChoice(text: m.node.telemetryInterval.map(intervalTitle) ?? "Off", icon: "timer")
+        }
+        .menuStyle(.button).menuIndicator(.hidden).buttonStyle(.plain)
+        .disabled(m.reading || m.telemetryRequest != nil || (!authorized && m.node.telemetryInterval == nil))
+        .accessibilityLabel("Auto-read interval")
+        .help(authorized ? "Collect readings while Manager is open and idle." : "Allow this Mac in Setup to collect readings.")
+    }
+
+    /// Show intervals in everyday units without changing the saved value in seconds.
+    private func intervalTitle(_ seconds: Int) -> String {
+        if seconds == 3600 { return "Every hour" }
+        return seconds >= 3600 ? "Every \(seconds / 3600) hours" : "Every \(seconds / 60) min"
+    }
+
+    @ViewBuilder private var content: some View {
+        if needsSetup && tab != .setup && last != nil {
+            Note("Access is disabled for this Mac. Showing saved readings.", "lock", .amber)
+        }
+        if tab == .setup {
+            TelemetrySetup()
+        } else if tab == .history {
+            TelemetryHistory(samples: samples)
+        } else if last == nil {
+            if needsSetup {
+                Note("Enable telemetry and allow this Mac to request readings from the node.", "lock")
+                Action("Open setup", "gearshape", .outline, 36) { tab = .setup }
+            } else if !m.telemetryLog.loading && m.telemetryRequest == nil {
+                VStack(alignment: .leading, spacing: 14) {
+                    Label("Get the first reading",
+                          systemImage: "antenna.radiowaves.left.and.right")
+                        .font(.system(size: 20, weight: .semibold))
+                    Text(authorized ? "Select Read via LXMF to check the battery, radio and network connections." : "Use Read via LXMF to request battery, radio and network data. This node must allow your LXMF address as a requester.")
+                        .foregroundStyle(Color.pale).fixedSize(horizontal: false, vertical: true)
+                    if !authorized { Action("Open setup", "gearshape", .link, 30) { tab = .setup } }
+                }.telemetryInset()
+            }
+        } else if tab == .overview {
+            TelemetryOverview(samples: samples, airtimeLimit: airtimeLimit) { tab = .history }
+        } else {
+            TelemetryTraffic(samples: samples, airtimeLimit: airtimeLimit)
+        }
+    }
+}
+
+/// Show real engine progress through path discovery and the bounded reply window.
+struct TelemetryWaiting: View {
+    @EnvironmentObject var m: Manager
+
+    var body: some View {
+        if let request = m.telemetryRequest {
+            let name = m.profile.nodes.first { $0.id == request.node }?.name ?? request.node.abbreviated
+            HStack(spacing: 10) {
+                ProgressView().controlSize(.small)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("\(name) · \(request.stopping ? "Stopping request…" : request.message)")
+                        .lineLimit(2).truncationMode(.middle)
+                    if let sent = request.sent, !request.stopping {
+                        TimelineView(.periodic(from: .now, by: 1)) { tick in
+                            let remaining = Int(max(0, 120 - tick.date.timeIntervalSince(sent)).rounded(.up))
+                            Text("Request times out in \(remaining) s").monospacedDigit()
+                        }
+                    }
+                }
+                Spacer()
+                if m.section != .telemetry {
+                    Action("Stop", "stop.circle", .link, 30) { m.stopTelemetry() }.disabled(request.stopping)
+                }
+            }.font(.system(size: 14)).foregroundStyle(Color.amber)
+                .padding(11).background(Color.amber.opacity(0.08), in: RoundedRectangle(cornerRadius: 9))
+        }
+    }
+}
+
+/// Keep existing requester controls and the announce interval available alongside guided setup.
+private struct TelemetrySetup: View {
+    @EnvironmentObject var m: Manager
+    @State private var expanded = false
+
+    private var slot: String? {
+        TelemetrySchedule.requesters.first { m.value($0).lowercased() == m.profile.identity.lowercased() }
+    }
+    private var available: Bool { slot != nil || TelemetrySchedule.requesters.contains { m.value($0).isEmpty } }
+    private var ready: Bool { slot != nil && m.value("telemetry") == "Enabled" }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            VStack(alignment: .leading, spacing: 13) {
+                Label("Telemetry access", systemImage: "antenna.radiowaves.left.and.right")
+                    .font(.system(size: 20, weight: .semibold))
+                Text("Use this Mac’s LXMF address to request readings from \(m.node.name).")
+                    .foregroundStyle(Color.pale).fixedSize(horizontal: false, vertical: true)
+                AddressRow(address: m.profile.identity)
+                Line()
+                if !m.telemetrySetupKnown {
+                    Note("Read the node settings to check all four requester slots. If the board is already configured, you can request a reading directly.", "info.circle")
+                    if !m.reading {
+                        Action("Read node settings", "arrow.clockwise", .outline, 36) { m.read() }
+                            .disabled(!m.canNavigate)
+                    }
+                } else if ready, let slot {
+                    let pending = m.telemetrySetupFields.contains { m.changes[$0] != nil }
+                    Note("Requester \(slot.suffix(1)) · \(pending ? "Review changes to allow this Mac." : "This Mac can request telemetry.")",
+                         pending ? "clock" : "checkmark.circle", pending ? .amber : .ok)
+                } else if available {
+                    Note("Manager will enable telemetry and use an available requester slot. Other addresses stay unchanged.")
+                    Action("Allow this Mac", "plus.circle", .outline, 38) { m.stageTelemetrySetup() }
+                        .disabled(m.reading || m.telemetryRequest != nil)
+                } else {
+                    Note("All four requester slots are in use. Review the addresses below before replacing one.", "exclamationmark.triangle", .amber)
+                }
+            }.telemetryInset()
+            Note("Auto-read saves readings on this Mac while Manager is open and idle. It pauses during settings changes and firmware updates. The announce interval controls how often the node advertises its address.", "timer")
+            DisclosureGroup("Node settings and requester addresses", isExpanded: $expanded) {
+                ForEach(blocks.filter { $0.area == .telemetry }, id: \.title) { block in
+                    BlockView(block: block).disabled(m.telemetryRequest != nil).padding(.top, 10)
+                }
+            }.font(.headline)
+        }
+    }
+}

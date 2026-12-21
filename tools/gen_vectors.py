@@ -1,6 +1,6 @@
-"""Generate deterministic RGNode frames for the settings and firmware tests.
+"""Generate deterministic RGNode frames for the settings, firmware and telemetry tests.
 
-The examples use the public RGNode custom-data layout with synthetic counters.
+The examples use the public RGNode wire layouts with synthetic counters.
 No identity, network access or application imports are required.
 """
 
@@ -59,8 +59,27 @@ def firmware_vectors() -> dict[str, bytes]:
     }
 
 
+def telemetry_vectors() -> dict[str, bytes]:
+    """Encode the Sideband command map and the sensor bytes written by RGNode Metrics.h."""
+    timestamp = 1_700_000_000.5
+    fields = b"\x81\x09\x91\x81\x01\x92\xcb" + pack(">d", timestamp) + b"\xc2"
+    # Time, battery and one custom sensor. RGNode always uses map16 for the metrics.
+    sensors = (
+        b"\x83\x01\xce" + pack(">I", int(timestamp))
+        + b"\x04\x93\x58\xc3\xc0\xcc\xff\x91\x92\xa6rgnode\x92\xde\x00\x06"
+        + b"\x02\xce" + pack(">I", 123_456)
+        + b"\x03\xcd" + pack(">H", 4050)
+        + b"\x04\xcd" + pack(">H", 0x321)
+        + b"\x0b" + pack(">b", -17)
+        + b"\x30\xce" + pack(">I", 0x020007)
+        + b"\x31\xce" + pack(">I", 0xFFFFFFFF)
+        + b"\xc0"
+    )
+    return {"request": fields, "reply": sensors}
+
+
 if __name__ == "__main__":
-    for label, sample in (("SAMPLE", vectors()), ("FIRMWARE", firmware_vectors())):
+    for label, sample in (("SAMPLE", vectors()), ("FIRMWARE", firmware_vectors()), ("TELEMETRY", telemetry_vectors())):
         print(f"{label} = {{")
         for name, packet in sample.items():
             print(f'    "{name}": bytes.fromhex("{packet.hex()}"),')

@@ -1,5 +1,44 @@
 import SwiftUI
 
+/// Stage storage for a new identity, or explicitly switch the same updater for every node.
+struct IdentityStoragePicker: View {
+    @EnvironmentObject var m: Manager
+    var compact = false
+
+    var body: some View {
+        if compact {
+            HStack {
+                Caption("Storage for all nodes")
+                picker
+            }
+        } else {
+            VStack(alignment: .leading, spacing: 8) {
+                Caption("Where should the identity for all nodes be saved?")
+                picker
+                if m.identityStorage == .keychain {
+                    Note("Keychain unlocks your LXMF identity automatically on this Mac.", "lock")
+                } else if let path = m.profile.identityFile {
+                    Label(URL(fileURLWithPath: path).lastPathComponent, systemImage: "lock.doc")
+                        .font(.subheadline).foregroundStyle(Color.pale).lineLimit(1).truncationMode(.middle).help(path)
+                } else {
+                    Note("Choose a new .rgbackup file. Enter its passphrase each time you open the app.", "lock.doc")
+                }
+            }
+        }
+    }
+
+    private var picker: some View {
+        Picker("LXMF identity storage for all nodes", selection: Binding(
+            get: { m.identityStorage }, set: { m.chooseIdentityStorage($0) })
+        ) {
+            Text("Mac Keychain").tag(IdentityStorage.keychain)
+            Text("Encrypted file").tag(IdentityStorage.file)
+        }
+        .pickerStyle(.segmented).labelsHidden()
+        .help(m.profile.identityFile ?? "This choice applies to every node on this Mac.")
+    }
+}
+
 /// The same setup controls are available on first launch and from Local identity.
 struct IdentityDetails: View {
     @EnvironmentObject var m: Manager
@@ -14,6 +53,7 @@ struct IdentityDetails: View {
                 }
                 Text("Updater 1 · LXMF address").font(.subheadline).foregroundStyle(Color.pale)
                 AddressRow(address: m.profile.identity)
+                IdentityStoragePicker(compact: true)
             }
             Line()
             VStack(alignment: .leading, spacing: 9) {

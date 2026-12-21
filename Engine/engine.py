@@ -21,6 +21,7 @@ from RNS.vendor.configobj import ConfigObj
 import firmware
 import firmware_bundle
 import protocol
+import telemetry
 
 TYPE_FIELD = 0xFB
 DATA_FIELD = 0xFC
@@ -166,6 +167,8 @@ class Session:
         self.node = None
         self.last_path = {}
         self.last_announce = float("-inf")
+        self.pending_telemetry = None
+        self.last_telemetry = {}
         self.router.register_delivery_callback(self.receive)
 
     def receive(self, message):
@@ -173,15 +176,23 @@ class Session:
         if message.signature_validated is not True or message.destination_hash != self.local.hash:
             return
         fields = message.fields
-        if not isinstance(fields, dict) or fields.get(TYPE_FIELD) != CUSTOM_TYPE:
+        if not isinstance(fields, dict):
             return
-        data = fields.get(DATA_FIELD)
-        if not isinstance(data, bytes) or not 1 <= len(data) <= MAX_PAYLOAD:
-            return
+        received = time.monotonic()
         with self.arrived:
-            if self.node is not None and message.source_hash == self.node.hash:
-                self.replies.append((time.monotonic(), data))
-                self.arrived.notify()
+            if self.node is None or message.source_hash != self.node.hash:
+                return
+            if self.pending_telemetry is not None:
+                if self.pending_telemetry.accept(message, received):
+                    self.arrived.notify()
+                return
+            if fields.get(TYPE_FIELD) != CUSTOM_TYPE or LXMF.FIELD_TELEMETRY in fields:
+                return
+            data = fields.get(DATA_FIELD)
+            if not isinstance(data, bytes) or not 1 <= len(data) <= MAX_PAYLOAD:
+                return
+            self.replies.append((received, data))
+            self.arrived.notify()
 
     def announce(self):
         """Announce our return address and wait for Reticulum's first proof of work."""
@@ -265,16 +276,48 @@ class Session:
             direct = self._direct_tcp()
             if direct is None or not direct.online:
                 raise protocol.ProtocolError(firmware.DIRECT_REQUIRED)
-        message = LXMF.LXMessage(
-            self.node, self.local,
-            fields={TYPE_FIELD: CUSTOM_TYPE, DATA_FIELD: data},
-            desired_method=LXMF.LXMessage.OPPORTUNISTIC,
-        )
+        self._packet({TYPE_FIELD: CUSTOM_TYPE, DATA_FIELD: data}).send()
+
+    def _packet(self, fields):
+        """Sign a single packet and refuse LXMF's automatic fallback to another method."""
+        message = LXMF.LXMessage(self.node, self.local, fields=fields, desired_method=LXMF.LXMessage.OPPORTUNISTIC)
         message.defer_stamp = False
         message.pack()
         if message.method != LXMF.LXMessage.OPPORTUNISTIC:
             raise EngineError("The request does not fit in one LXMF packet.")
-        message.send()
+        return message
+
+    def read_telemetry(self):
+        """Send once per node per minute and wait for one signed sample, without retries."""
+        now = time.monotonic()
+        self.last_telemetry = {
+            node: sent for node, sent in self.last_telemetry.items() if now - sent < telemetry.INTERVAL
+        }
+        if self.node.hash in self.last_telemetry:
+            raise EngineError("Wait at least 60 seconds between telemetry requests to this node.")
+        message = self._packet(telemetry.request_fields(time.time()))
+        with self.arrived:
+            if self.cancelled.is_set():
+                raise InterruptedError
+            pending = telemetry.Pending(message.timestamp, time.monotonic())
+            self.pending_telemetry = pending
+            self.last_telemetry[self.node.hash] = pending.started
+        try:
+            message.send()
+            self.progress(step=1, message="Waiting for signed telemetry from the node.")
+            with self.arrived:
+                while not self.cancelled.is_set():
+                    if pending.result is not None:
+                        return pending.result
+                    remaining = pending.deadline - time.monotonic()
+                    if remaining <= 0:
+                        raise EngineError("Timed out waiting for signed telemetry. Check that telemetry is enabled "
+                                          "and this Mac’s LXMF address is listed as a requester.")
+                    self.arrived.wait(min(remaining, 0.25))
+                raise InterruptedError
+        finally:
+            with self.arrived:
+                self.pending_telemetry = None
 
     def _direct_tcp(self):
         """Use fast checks only for the selected destination on a one-hop TCP path."""
@@ -372,11 +415,13 @@ class Session:
 
 
 def execute(session, request, cancelled, progress):
-    """Run one settings or firmware operation and report failures without sensitive input."""
+    """Run one node operation and report failures without sensitive input."""
     try:
         candidate = getattr(session, "candidate", None)
         session.candidate = None
         session.select(request["node"], cancelled, progress)
+        if request["op"] == "telemetry":
+            return {"event": "done", **session.read_telemetry()}
         if request["op"] == "firmwareInfo":
             return {"event": "done", "firmware": firmware.inspect_node(session, progress)}
         if request["op"] == "firmwarePrepare":
@@ -452,7 +497,9 @@ class Bridge:
                 self.emit(identifier, "error", message="Could not start Reticulum. Check your connection settings.")
                 return False
             self.emit(identifier, "done", address=self.session.local.hash.hex())
-        elif operation in ("read", "set", "firmwareInfo", "firmwarePrepare", "firmwareInstall") and self.session is not None:
+        elif self.session is not None and operation in (
+            "read", "set", "telemetry", "firmwareInfo", "firmwarePrepare", "firmwareInstall"
+        ):
             self.active = identifier
             self.cancelled.clear()
             self.worker = threading.Thread(target=self.operate, args=(request,), daemon=True)

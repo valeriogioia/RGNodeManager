@@ -20,6 +20,7 @@ from unittest.mock import Mock, patch
 import uuid
 import LXMF
 import RNS
+from RNS.vendor import umsgpack
 import engine
 
 
@@ -39,6 +40,7 @@ class TransportTests(unittest.TestCase):
         self.session.local = SimpleNamespace(hash=b"local")
         self.session.node = SimpleNamespace(hash=b"node")
         self.session.arrived = threading.Condition()
+        self.session.pending_telemetry = None
         self.session.replies = deque(maxlen=32)
         self.session.cancelled = threading.Event()
         self.session.progress = lambda **fields: None
@@ -48,6 +50,7 @@ class TransportTests(unittest.TestCase):
         for message in (
             frame(signature_validated=False), frame(destination_hash=b"other"), frame(source_hash=b"other"),
             frame(fields=[]), frame(fields={0xFB: b"test", 0xFC: b"data"}),
+            frame(fields={0xFB: b"rgfw", 0xFC: b"\x12\x01", 0x02: b"telemetry"}),
             frame(fields={0xFB: b"rgfw", 0xFC: b"x" * 276}),
             frame(fields={0xFB: b"rgfw", 0xFC: ""}), frame(fields={0xFB: b"rgfw", 0xFC: b""}),
         ):
@@ -229,7 +232,7 @@ class RestartTests(unittest.TestCase):
 
 
 class Peer:
-    """A minimal in-memory settings responder with an ephemeral LXMF address."""
+    """A minimal settings and telemetry responder with an ephemeral LXMF address."""
 
     def __init__(self, path, port):
         """Expose a TCP server on loopback only, with no configured peers."""
@@ -251,7 +254,15 @@ class Peer:
 
     def handle(self, message):
         """Reply to authenticated requests, deliberately paging reads one field at a time."""
-        if not message.signature_validated or message.fields.get(0xFB) != b"rgfw":
+        if not message.signature_validated or message.destination_hash != self.local.hash:
+            return
+        match message.fields:
+            case {0x09: [{0x01: [float(since), False]}]} if len(message.fields) == 1 and 0 <= message.timestamp - since < 1:
+                sensors = {1: int(message.timestamp), 4: [83, False, None],
+                           255: [["rgnode", [{3: 3980, 4: 513, 11: -17, 48: 0x020007}, None]]]}
+                self.reply(message, {0x02: umsgpack.packb(sensors)})
+                return
+        if message.fields.get(0xFB) != b"rgfw":
             return
         data = message.fields.get(0xFC)
         if not isinstance(data, bytes) or len(data) not in range(1, 276):
@@ -275,14 +286,17 @@ class Peer:
                 self.change = bytes(4)
             self.ticket = os.urandom(4)
             reply = struct.pack(">BBBBI4sHH4s", 0x10, self.state, 0, 0, 1, self.change, 15, 0, self.ticket)
-        target = RNS.Destination(RNS.Identity.recall(message.source_hash),
-                                 RNS.Destination.OUT, RNS.Destination.SINGLE, "lxmf", "delivery")
-        outgoing = LXMF.LXMessage(target, self.local, fields={0xFB: b"rgfw", 0xFC: reply},
-                                  desired_method=LXMF.LXMessage.OPPORTUNISTIC)
-        outgoing.pack()
-        outgoing.send()
+        self.reply(message, {0xFB: b"rgfw", 0xFC: reply})
         if data[0] == 9:
             threading.Timer(1, self.disconnect).start()
+
+    def reply(self, message, fields):
+        """Sign a single reply for the requester on the isolated TCP connection."""
+        target = RNS.Destination(RNS.Identity.recall(message.source_hash),
+                                 RNS.Destination.OUT, RNS.Destination.SINGLE, "lxmf", "delivery")
+        outgoing = LXMF.LXMessage(target, self.local, fields=fields, desired_method=LXMF.LXMessage.OPPORTUNISTIC)
+        outgoing.pack()
+        outgoing.send()
 
     @staticmethod
     def disconnect():
@@ -408,6 +422,11 @@ class LoopbackTests(unittest.TestCase):
             continue
         self.assertIn("cancelled", event["message"])
 
+        sample = self.request("telemetry", node=address)
+        self.assertEqual([event["step"] for event in sample if "step" in event], [1])
+        self.assertEqual(sample[-1]["telemetry"], {"3": 3980, "4": 513, "11": -17, "48": 0x020007})
+        self.assertEqual(sample[-1]["batteryPercent"], 83)
+        self.assertGreater(sample[-1]["duration"], 0)
         pages = self.request("read", node=address, keys=["name", "wifi"])
         self.assertEqual(pages[-1]["values"], {"name": "Test"})
         self.assertEqual(pages[-2]["unsupported"], ["wifi"])
