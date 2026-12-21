@@ -9,7 +9,7 @@ tools/build.sh
 tools/verify.sh
 ```
 
-The build script verifies a pinned [standalone CPython](https://github.com/astral-sh/python-build-standalone) archive, creates a virtual environment in `.build/venv`, installs `tools/requirements.txt`, and freezes the Reticulum process with PyInstaller. Reticulum enumerates its interface modules at runtime, so their files must be present in the bundle. SwiftPM builds the native executable. The app includes licenses, artwork, the helper, Python and native libraries. The build outputs are `dist/RGNode Manager.app` and `dist/RGNode-Manager.zip`.
+The build script verifies a pinned [standalone CPython](https://github.com/astral-sh/python-build-standalone) archive, creates a virtual environment in `.build/venv`, installs `tools/requirements.txt`, and freezes the Reticulum process with PyInstaller. Reticulum enumerates its interface modules at runtime, so their files must be present in the bundle. SwiftPM builds the native executable. The build removes linker debug maps before signing. Verification rejects files containing the local home or checkout path. The app includes licenses, artwork, the helper, Python and native libraries. The build outputs are `dist/RGNode Manager.app` and `dist/RGNode-Manager.zip`.
 
 `tools/verify.sh` extracts the ZIP in a fresh directory, checks code signatures, deployment targets and linked libraries, builds the Swift package, runs the test suites, and launches the extracted helper with a fresh identity and TCP loopback listener. A plain `swift build` creates the UI executable alone. Use the packaged app for real connections.
 

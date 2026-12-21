@@ -19,6 +19,13 @@ import sys
 from pathlib import Path
 
 contents = Path(sys.argv[1]) / "Contents"
+private_paths = tuple(str(path).encode() + b"/" for path in (Path.home(), Path.cwd()) if path != Path("/"))
+for path in contents.rglob("*"):
+    if path.is_file() and not path.is_symlink():
+        data = path.read_bytes()
+        if any(prefix in data for prefix in private_paths):
+            raise SystemExit(f"Local build path in {path.relative_to(contents)}")
+print("Checked bundle for local build paths")
 with (contents / "Info.plist").open("rb") as file:
     minimum = tuple(map(int, plistlib.load(file)["LSMinimumSystemVersion"].split(".")))
 items = [str(path) for path in contents.rglob("*")
