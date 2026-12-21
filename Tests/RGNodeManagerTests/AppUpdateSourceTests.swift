@@ -40,10 +40,10 @@ private func selectUpdate(_ files: [[String: Any]]) throws -> AppRelease {
     let legacy = try selectUpdate(Array(files.prefix(2)))
     #expect(!legacy.signed)
     await #expect(throws: URLError.self) {
-        try await legacy.fetch { _ in
+        try await legacy.fetch(using: { _ in
             Issue.record("An unsigned release tried to download an asset.")
             return Data()
-        }
+        })
     }
     for file in files {
         #expect(throws: URLError.self) { try selectUpdate(files + [file]) }
@@ -66,10 +66,10 @@ private func selectUpdate(_ files: [[String: Any]]) throws -> AppRelease {
     let selected = try selectUpdate(updateFiles())
     var requests: [AppUpdateRequest] = []
 
-    /// Fulfill requests by ID, just like the two transport implementations.
+    /// Fulfill requests by their GitHub release asset ID.
     func fetch(_ archive: Data = zip, checksum: String = sums, proof: String = encoded) async throws
         -> (archive: Data, checksum: String, signature: Data) {
-        try await selected.fetch { request in
+        try await selected.fetch(using: { request in
             requests.append(request)
             switch request.assetID {
             case 1: return archive
@@ -77,7 +77,7 @@ private func selectUpdate(_ files: [[String: Any]]) throws -> AppRelease {
             case 3: return Data(proof.utf8)
             default: throw URLError(.badURL)
             }
-        }
+        })
     }
 
     let result = try await fetch()
@@ -125,8 +125,9 @@ private final class AppUpdateStub: URLProtocol, @unchecked Sendable {
         guard let url = request.url else { return }
         #expect(request.value(forHTTPHeaderField: "Authorization") == nil)
         #expect(request.value(forHTTPHeaderField: "Cookie") == nil)
-        #expect(request.value(forHTTPHeaderField: "Accept") == "application/octet-stream")
         let id = url.lastPathComponent
+        let accept = id == "latest" ? "application/vnd.github+json" : "application/octet-stream"
+        #expect(request.value(forHTTPHeaderField: "Accept") == accept)
         if id == "4" { return }
         let headers = id == "2" ? ["Content-Length": "50"] : [:]
         let response = HTTPURLResponse(url: url, statusCode: id == "3" ? 404 : 200,
@@ -141,13 +142,27 @@ private final class AppUpdateStub: URLProtocol, @unchecked Sendable {
     override func stopLoading() {}
 }
 
+/// Check the public catalog without credentials and pin requests to the project's latest release.
+@Test func anonymousAppUpdateCatalog() async throws {
+    let configuration = URLSessionConfiguration.ephemeral
+    configuration.httpAdditionalHeaders = ["Authorization": "synthetic", "Cookie": "synthetic"]
+    configuration.protocolClasses = [AppUpdateStub.self]
+    let catalog = AppUpdateRequest.catalog
+    #expect(catalog.url.absoluteString == "https://api.github.com/repos/valeriogioia/RGNodeManager/releases/latest")
+    let data = try await catalog.read(configuration: configuration)
+    #expect(data == Data("adef".utf8))
+    #expect(configuration.httpAdditionalHeaders?.isEmpty ?? true)
+    #expect(configuration.urlCredentialStorage == nil && configuration.httpCookieStorage == nil)
+    #expect(!configuration.httpShouldSetCookies && configuration.urlCache == nil)
+}
+
 /// Require both declared and actual body lengths to stay bounded. Cancel stalled transfers promptly.
 @Test func appUpdateHTTPTransport() async throws {
     let configuration = URLSessionConfiguration.ephemeral
     configuration.protocolClasses = [AppUpdateStub.self]
     let progress = AsyncStream<Double>.makeStream()
     let asset = AppUpdateRequest.asset(id: 1, size: 4)
-    let body = try await asset.readAnonymously(progress: { progress.continuation.yield($0) }, configuration: configuration)
+    let body = try await asset.read(progress: { progress.continuation.yield($0) }, configuration: configuration)
     progress.continuation.finish()
     var values: [Double] = []
     for await value in progress.stream { values.append(value) }
@@ -155,49 +170,11 @@ private final class AppUpdateStub: URLProtocol, @unchecked Sendable {
     #expect(values.last == 1 && values == values.sorted())
     for (id, size) in [(1, 3), (1, 5), (2, 4), (3, 4)] {
         let invalid = AppUpdateRequest.asset(id: id, size: size)
-        await #expect(throws: URLError.self) { try await invalid.readAnonymously(progress: nil, configuration: configuration) }
+        await #expect(throws: URLError.self) { try await invalid.read(progress: nil, configuration: configuration) }
     }
     let stalled = AppUpdateRequest.asset(id: 4, size: 4)
-    let task = Task { try await stalled.readAnonymously(progress: nil, configuration: configuration) }
+    let task = Task { try await stalled.read(progress: nil, configuration: configuration) }
     try await Task.sleep(for: .milliseconds(50))
     task.cancel()
     await #expect(throws: CancellationError.self) { try await task.value }
-}
-
-/// Exercise process output, deadlines and cancellation with system test commands, never a real gh login.
-@Test func appUpdateChildLifetime() async throws {
-    /// Run only a fixed system utility with no inherited environment.
-    func utility(_ path: String, _ arguments: [String] = []) -> Process {
-        let child = Process()
-        child.executableURL = URL(filePath: path)
-        child.arguments = arguments
-        child.environment = [:]
-        return child
-    }
-
-    let payload = AppUpdateRequest.asset(id: 1, size: 131_072)
-    let progress = AsyncStream<Double>.makeStream()
-    let bytes = try await payload.collect(utility("/usr/bin/head", ["-c", "131072", "/dev/zero"]),
-                                          timeout: .seconds(2), progress: { progress.continuation.yield($0) })
-    progress.continuation.finish()
-    var values: [Double] = []
-    for await value in progress.stream { values.append(value) }
-    #expect(bytes.count == 131_072)
-    #expect(values.count >= 2 && values.last == 1 && values == values.sorted())
-
-    let request = AppUpdateRequest.asset(id: 1, size: 3)
-    let output = try await request.collect(utility("/bin/echo", ["ok"]), timeout: .seconds(2), progress: nil)
-    #expect(output == Data("ok\n".utf8))
-    for child in [utility("/usr/bin/false"), utility("/usr/bin/yes"), utility("/bin/sleep", ["10"])] {
-        await #expect(throws: URLError.self) { try await request.collect(child, timeout: .milliseconds(100), progress: nil) }
-        #expect(!child.isRunning)
-    }
-    let child = utility("/bin/sleep", ["10"])
-    let task = Task { try await request.collect(child, timeout: .seconds(2), progress: nil) }
-    let deadline = ContinuousClock.now.advanced(by: .seconds(1))
-    while !child.isRunning && ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(5)) }
-    #expect(child.isRunning)
-    task.cancel()
-    await #expect(throws: CancellationError.self) { try await task.value }
-    #expect(!child.isRunning)
 }

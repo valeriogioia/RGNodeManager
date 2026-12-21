@@ -108,7 +108,7 @@ const sizes = {
     roomy: ["Roomy", "1280 × 860", "317", "70", "37", "50", "45", "44", "19", "30"],
 };
 const panes = {
-    settings: ["General", "AppSettings", "AppSettings", "⌘,", "Keep the app version, update checks, release notes and optional private access together. Ask before downloading. Show progress, allow cancellation and explain installation at next launch."],
+    settings: ["General", "AppSettings", "AppSettings", "⌘,", "Keep the app version, update checks, last check time and release notes together. Ask before downloading. Show progress, allow cancellation and explain installation at next launch."],
     "settings-identity": ["Local identity", "IdentityPane", "IdentityDetails", "⌘I", "Reuse the shared identity controls for storage and encrypted backups. Label the updater address and public firmware key separately. Changing storage keeps the same address for all nodes."],
     "settings-connection": ["Connection", "ConnectionPane", "Connections", "⌥⌘,", "Reuse TCP servers, Local instance and LoRa USB from setup. Switching tabs preserves the draft. Confirm before discarding changes on cancel or close. Save only after a successful connection."],
 };

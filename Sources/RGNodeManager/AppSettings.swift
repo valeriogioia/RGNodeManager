@@ -84,7 +84,6 @@ struct AppSettings: View {
 /// Application updates are independent of node firmware and connection changes.
 private struct GeneralSettings: View {
     @ObservedObject var updates: AppUpdates
-    @State private var advanced = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 20) {
@@ -117,13 +116,6 @@ private struct GeneralSettings: View {
             }
             .padding(18).background(Color.sidebar, in: RoundedRectangle(cornerRadius: 12))
             .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Color.fine))
-            DisclosureGroup("Private GitHub releases", isExpanded: $advanced) {
-                VStack(alignment: .leading, spacing: 9) {
-                    Toggle("Use the signed-in GitHub CLI on this Mac", isOn: $updates.privateAccess)
-                        .toggleStyle(.checkbox).disabled(!updates.canCheck)
-                    Note("Only needed for private releases. Manager uses the GitHub CLI to check and download this app’s releases. It stores no GitHub token.", "lock")
-                }.padding(.top, 10).frame(maxWidth: .infinity, alignment: .leading)
-            }
             HStack {
                 Link("Release notes", destination: AppRelease.latest)
                 Spacer()
@@ -139,7 +131,6 @@ private struct UpdateStatus: View {
     @ObservedObject var updates: AppUpdates
     let compact: Bool
     @State private var confirmation: AppRelease?
-    @Environment(\.managerSettings) private var settings
 
     var body: some View {
         Group {
@@ -218,9 +209,7 @@ private struct UpdateStatus: View {
             case .failed(_, let detail):
                 Label(detail, systemImage: "exclamationmark.triangle").foregroundStyle(Color.amber)
             case .unavailable:
-                Label(updates.privateAccess
-                      ? "Can’t check releases. Check your connection and GitHub CLI sign-in."
-                      : "Can’t check releases. Check your connection or private access in Settings.",
+                Label("Couldn’t check for updates. Check your connection or try again later.",
                       systemImage: "exclamationmark.triangle").foregroundStyle(Color.amber)
             }
         }
@@ -243,7 +232,11 @@ private struct UpdateStatus: View {
             case .ready:
                 Action("Cancel update", "xmark.circle", .link, 30) { updates.removePending() }
             case .unavailable:
-                if compact { Button("Settings…") { settings?.show(.general) } }
+                if compact {
+                    Action("Try again", "arrow.clockwise", .link, 30) {
+                        Task { await updates.check(manual: true) }
+                    }.disabled(!updates.canCheck)
+                }
             default: EmptyView()
             }
         }
