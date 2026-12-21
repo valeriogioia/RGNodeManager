@@ -127,6 +127,11 @@ struct Header: View {
                 }.menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
                     .disabled(m.managingKey)
             }
+            SettingsLink {
+                Image(systemName: "gearshape").font(.system(size: 17)).foregroundStyle(Color.ice)
+                    .frame(width: 26, height: 30).contentShape(Rectangle())
+            }
+            .buttonStyle(.plain).help("RGNode Manager Settings").accessibilityLabel("App settings")
         }
         .menuStyle(.borderlessButton).font(.system(size: 14, weight: .medium))
         .padding(.horizontal, 23).frame(height: size.roomy ? 70 : 60).background(Color.sidebar)

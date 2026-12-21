@@ -30,16 +30,24 @@ swift test
 Use [the release guide](docs/releasing.md) for the maintainer workflow. `tools/Info.plist` is the single source for the version and build in the app. No command in the release tool pushes changes or uploads files.
 
 ```sh
+tools/release.py setup                 # provision the publisher key once on the publishing Mac
 tools/release.py status
 tools/release.py prepare 0.3.0 --dry-run
 tools/release.py prepare 0.3.0
 tools/release.py build                 # another candidate for the same version
-tools/release.py package               # build, verify and stage the ZIP and SHA-256 file
+tools/release.py package               # build, verify and sign the ZIP
+tools/release.py sign                  # alternative for an existing final ZIP after notarization
 tools/release.py tag                   # optionally select a tested commit with --commit
 tools/release.py notes --commit v0.3.0
 ```
 
-The app reads the [latest GitHub release](https://docs.github.com/en/rest/releases/releases#get-the-latest-release) anonymously. It requires a newer three-component version, a complete `RGNode-Manager-macOS-arm64.zip` asset and `SHA256SUMS.txt`. It never executes a download. Manual checks offer the GitHub page if the repository is private or unavailable. Automatic checks run at most once per 24 hours, with the preference and last check time in UserDefaults. The permanent download path uses `releases/latest/download/` and the fixed asset name.
+The app checks the [latest stable GitHub release](https://docs.github.com/en/rest/releases/releases#get-the-latest-release) once per 24 hours when enabled. Manual checks bypass that schedule. UserDefaults stores the last check time and both switches. Anonymous requests use an ephemeral URLSession. With explicit local opt-in, the app runs a signed-in GitHub CLI for fixed, read-only release API paths. It never requests a token. The firmware catalog continues to use its own anonymous requests.
+
+Only a newer three-part version can be offered. Older releases with just the Apple Silicon ZIP and SHA-256 file remain browser-only. In-app downloads require confirmation, a public verification key in the running bundle and three exact assets selected by ID. The app checks the ZIP size, SHA-256 and detached Ed25519 signature before extraction. See [the release guide](docs/releasing.md) for the signed bytes, asset names and publisher setup. The publisher key is separate from the LXMF identity and board firmware keys.
+
+A private directory in Application Support holds the verified archive and metadata for this installation path. The user can discard them before quitting. At launch, before opening the profile, Manager claims the staged update once, verifies it again offline and extracts it beside the app. It checks the bundle identity, version, minimum OS, update key, Apple Silicon executables and nested code signatures. For an installed Developer ID build it also requires the same team and designated requirement. The destination must be user-owned and its parent writable.
+
+Manager swaps the two bundles atomically and runs the new executable in the same process. An immediate launch failure reverses the swap. The new app removes the previous copy after its first window appears. If it crashes before then, the backup remains in the adjacent hidden update directory for manual recovery. The updater never requests administrator privileges.
 
 ## Third-party licenses
 

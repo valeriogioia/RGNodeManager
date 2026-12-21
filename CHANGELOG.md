@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### App updates on next launch
+
+Use the gear or **RGNode Manager → Settings…** to control daily checks, check immediately or enable access to private releases through GitHub CLI. Confirm a download to see progress and keep working. Manager verifies the signed update and installs it the next time you open the app. You can cancel before then.
+
 ### Telemetry and local history
 
 Open **Telemetry (LXMF)** for battery, radio, interface and node readings. Setup can prepare permission for this Mac using a free requester slot. Choose manual or scheduled reads and export the selected node’s local history as CSV.

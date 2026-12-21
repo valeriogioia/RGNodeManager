@@ -2,9 +2,11 @@
 """Manage local RGNode Manager release candidates. See docs/releasing.md."""
 
 import argparse
+import base64
 import datetime
 import difflib
 import hashlib
+import os
 import plistlib
 import re
 import shlex
@@ -22,6 +24,66 @@ VERSION = "CFBundleShortVersionString"
 BUILD = "CFBundleVersion"
 BUNDLE = "RGNode Manager.app/Contents/Info.plist"
 ASSET = "RGNode-Manager-macOS-arm64.zip"
+SIGNATURE = ASSET + ".sig"
+UPDATE_KEY = "RGNodeUpdatePublicKey"
+PUBLISHER = Path.home() / "Library/Application Support/RGNode Manager Publishing"
+SIGNER = PUBLISHER / "UpdateSigner"
+PUBLIC_KEY = PUBLISHER / "Ed25519.pub"
+
+
+def base64_line(data, size, label):
+    """Require one canonical base64 line of the expected decoded length."""
+    try:
+        raw = base64.b64decode(data[:-1], validate=True)
+    except ValueError:
+        raw = b""
+    if len(raw) != size or base64.b64encode(raw) + b"\n" != data:
+        raise ValueError(f"Invalid {label}.")
+    return data[:-1].decode("ascii")
+
+
+def public_key(required=True):
+    """Read the public pin without launching the signer or accessing Keychain."""
+    try:
+        with PUBLIC_KEY.open("rb") as cache:
+            data = cache.read(46)  # 44 base64 bytes, LF and one byte to detect trailing data
+    except FileNotFoundError:
+        if required or PUBLIC_KEY.is_symlink():
+            raise ValueError("Missing update public key. Run tools/release.py setup on the publishing Mac.")
+        return None
+    return base64_line(data, 32, "update public key")
+
+
+def setup():
+    """Install a stable signing tool, provision once and never overwrite a cached pin."""
+    PUBLISHER.mkdir(mode=0o700, parents=True, exist_ok=True)
+    if not SIGNER.exists():
+        with tempfile.TemporaryDirectory(dir=PUBLISHER) as stage:
+            helper = Path(stage) / SIGNER.name
+            subprocess.run(["xcrun", "swiftc", "-swift-version", "6", "-parse-as-library", "-O",
+                            str(ROOT / "tools/UpdateSigner.swift"), "-o", str(helper)], check=True)
+            helper.chmod(0o700)
+            os.link(helper, SIGNER)
+    existing = public_key(required=False)
+    result = subprocess.check_output([str(SIGNER), "setup", *([existing] if existing else [])])
+    pin = base64_line(result, 32, "signer public key")
+    if existing is None:
+        with PUBLIC_KEY.open("xb") as cache:
+            cache.write(result)
+    elif existing != pin:
+        raise ValueError("The cached update public key differs from the Keychain item.")
+    print(f"Update signing is configured. Public key in {PUBLIC_KEY}")
+
+
+def bundle_plist(destination):
+    """Add the local public key only to the staged Info.plist before code signing."""
+    fields = plistlib.loads((ROOT / PLIST).read_bytes())
+    if UPDATE_KEY in fields:
+        raise ValueError(f"Keep {UPDATE_KEY} out of {PLIST}.")
+    pin = public_key(required=False)
+    if pin:
+        fields[UPDATE_KEY] = pin
+    destination.write_bytes(plistlib.dumps(fields, sort_keys=False))
 
 
 def git(*args):
@@ -42,6 +104,8 @@ def version_parts(version):
 def metadata(xml):
     """Read the exact app version and build number used by tools/build.sh."""
     fields = plistlib.loads(xml)
+    if not isinstance(fields, dict):
+        raise ValueError("Invalid Info.plist.")
     version = fields.get(VERSION)
     build = fields.get(BUILD)
     if not isinstance(version, str) or not isinstance(build, str) or not re.fullmatch("[1-9][0-9]*", build):
@@ -182,32 +246,68 @@ def release_at(commit, allow_unreleased=False):
 
 
 def destination(version, build, commit):
-    """Keep the ZIP and checksum together for one precise build."""
+    """Keep the ZIP, checksum and signature together for one precise build."""
     return Path("dist/releases") / f"v{version}" / f"build-{build}-{commit[:12]}"
 
 
-def package():
-    """Build and verify a clean checkout before exporting a versioned Apple Silicon ZIP."""
+def sha256(archive):
+    """Hash the ZIP bytes that will be authenticated and published."""
+    digest = hashlib.sha256()
+    with archive.open("rb") as source:
+        for chunk in iter(lambda: source.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def sign_archive(archive, version, build, pin, digest):
+    """Sign the verified ZIP only if its version, build and pinned key match the publisher."""
+    if sha256(archive) != digest:
+        raise ValueError("The ZIP changed during verification.")
+    with zipfile.ZipFile(archive) as zipped:
+        if zipped.namelist().count(BUNDLE) != 1 or zipped.getinfo(BUNDLE).file_size > 65536:
+            raise ValueError("The ZIP needs one valid app Info.plist.")
+        xml = zipped.read(BUNDLE)
+        if metadata(xml) != (version, build):
+            raise ValueError("The ZIP version or build differs from the checked-out commit.")
+        fields = plistlib.loads(xml)
+        if fields.get(UPDATE_KEY) != pin:
+            raise ValueError("The ZIP update public key differs from the publishing key. Rebuild the app.")
+        expected = plistlib.loads((ROOT / PLIST).read_bytes())
+        identity = ("CFBundleIdentifier", "CFBundlePackageType", "CFBundleExecutable", "LSMinimumSystemVersion")
+        if any(fields.get(key) != expected.get(key) for key in identity):
+            raise ValueError("The ZIP app identity or minimum OS differs from the checked-out commit.")
+    result = subprocess.check_output([str(SIGNER), "sign", pin, f"v{version}", digest])
+    base64_line(result, 64, "update signature")
+    archive.with_name(SIGNATURE).write_bytes(result)
+    archive.with_name("SHA256SUMS.txt").write_text(f"{digest}  {ASSET}\n", encoding="ascii")
+
+
+def package(rebuild):
+    """Verify and sign one clean candidate, optionally preserving a stapled ZIP."""
     clean()
     commit = commit_id("HEAD")
     version, build = release_at(commit)
     output = ROOT / destination(version, build, commit)
     if output.exists():
         raise ValueError(f"Keep the existing package in {output.relative_to(ROOT)} or move it first.")
-    for tool in ("tools/build.sh", "tools/verify.sh"):
-        subprocess.run([str(ROOT / tool)], cwd=ROOT, check=True)
+    pin = public_key()
+    if not SIGNER.is_file():
+        raise ValueError("Missing update signer. Run tools/release.py setup on the publishing Mac.")
+    if rebuild:
+        subprocess.run([str(ROOT / "tools/build.sh")], cwd=ROOT, check=True)
+    source = ROOT / "dist/RGNode-Manager.zip"
+    if not 0 < source.stat().st_size <= 128 * 1024 * 1024:
+        raise ValueError("The updater requires a nonempty ZIP of at most 128 MiB.")
+    digest = sha256(source)
+    subprocess.run([str(ROOT / "tools/verify.sh")], cwd=ROOT, check=True)
     clean()
     if commit_id("HEAD") != commit:
         raise ValueError("The checked-out commit changed during packaging.")
     output.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=output.parent) as stage:
         archive = Path(stage) / ASSET
-        shutil.copyfile(ROOT / "dist/RGNode-Manager.zip", archive)
-        with zipfile.ZipFile(archive) as zipped:
-            if metadata(zipped.read(BUNDLE)) != (version, build):
-                raise ValueError("The ZIP version or build differs from the checked-out commit.")
-        digest = hashlib.sha256(archive.read_bytes()).hexdigest()
-        (Path(stage) / "SHA256SUMS.txt").write_text(f"{digest}  {archive.name}\n", encoding="ascii")
+        shutil.copyfile(source, archive)
+        sign_archive(archive, version, build, pin, digest)
         Path(stage).rename(output)
     print(f"Verified package in {output.relative_to(ROOT)}")
 
@@ -229,7 +329,7 @@ def tag(args):
         print(f"git push origin refs/tags/{name}")
     directory = destination(version, build, commit)
     print(f"tools/release.py notes --commit {name} > {directory}/NOTES.md")
-    print(f"gh release create {name} {directory}/{ASSET} "
+    print(f"gh release create {name} {directory}/{ASSET} {directory}/{SIGNATURE} "
           f"{directory}/SHA256SUMS.txt --verify-tag --latest "
           f"--title 'RGNode Manager {version} · Apple Silicon' --notes-file {directory}/NOTES.md")
 
@@ -248,7 +348,9 @@ def main():
         action.add_argument("--dry-run", action="store_true", help="print the diff without making changes")
         action.add_argument("--no-commit", action="store_true", help="leave changes in the working tree")
         action.add_argument("--any-branch", action="store_true", help="override main or release/* restriction")
-    commands.add_parser("package", help="build, test and export the ZIP and SHA-256 checksum")
+    commands.add_parser("setup", help="provision the local app update signer and public key")
+    commands.add_parser("package", help="build, verify and sign the ZIP for publication")
+    commands.add_parser("sign", help="verify and sign the final dist/RGNode-Manager.zip without rebuilding")
     mark = commands.add_parser("tag", help="create a local annotated tag and print publication commands")
     mark.add_argument("--commit", default="HEAD")
     mark.add_argument("--allow-unreleased", action="store_true", help="allow pending changelog entries")
@@ -260,8 +362,10 @@ def main():
         status()
     elif args.command in ("prepare", "build"):
         candidate(args)
-    elif args.command == "package":
-        package()
+    elif args.command == "setup":
+        setup()
+    elif args.command in ("package", "sign"):
+        package(rebuild=args.command == "package")
     elif args.command == "tag":
         tag(args)
     elif args.command == "notes":

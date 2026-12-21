@@ -1,109 +1,213 @@
+import Foundation
 import SwiftUI
 
-/// A download always opens GitHub in the browser. The app never runs an incoming binary.
-enum AppRelease {
-    static let latest = URL(string: "https://github.com/valeriogioia/RGNodeManager/releases/latest")!
-    static let archive = "RGNode-Manager-macOS-arm64.zip"
-    static let download = latest.appending(path: "download").appending(component: archive)
+/// Separate network and installation boundaries so tests never contact GitHub or replace the running app.
+struct AppUpdateServices: Sendable {
+    typealias Payload = (archive: Data, checksum: String, signature: Data)
+    let configured: Bool
+    let latest: @Sendable (String, Bool) async throws -> AppRelease?
+    let download: @Sendable (AppRelease, Bool, @escaping @Sendable (Double) -> Void) async throws -> Payload
+    let stage: @Sendable (AppRelease, Payload) throws -> Void
+    let discard: @Sendable () throws -> Void
 
-    private struct Release: Decodable {
-        let tagName: String
-        let draft: Bool
-        let prerelease: Bool
-        let assets: [Asset]
-    }
-
-    private struct Asset: Decodable {
-        let name: String
-        let state: String
-        let size: Int
-    }
-
-    /// Show an upgrade only for a newer published release with both required downloads.
-    static func newerVersion(_ data: Data, installed: String) throws -> String? {
-        let decoder = JSONDecoder()
-        decoder.keyDecodingStrategy = .convertFromSnakeCase
-        let release = try decoder.decode(Release.self, from: data)
-        guard !release.draft, !release.prerelease,
-              let version = GitHubReleases.version(release.tagName),
-              let local = GitHubReleases.version("v" + installed),
-              [archive, "SHA256SUMS.txt"].allSatisfy({ filename in
-                  release.assets.contains { $0.name == filename && $0.state == "uploaded" && $0.size > 0 }
-              }) else { throw URLError(.cannotParseResponse) }
-        return local.lexicographicallyPrecedes(version) ? release.tagName : nil
+    static var live: AppUpdateServices {
+        let installer = UpdateInstaller.live
+        return AppUpdateServices(
+            configured: installer.configured,
+            latest: { try await AppRelease.latestRelease(installed: $0, privateAccess: $1) },
+            download: { try await $0.fetch(privateAccess: $1, progress: $2) },
+            stage: { release, payload in
+                try installer.stage(archive: payload.archive, tag: release.tag,
+                                    checksum: payload.checksum, signature: payload.signature)
+            },
+            discard: { try installer.discard() })
     }
 }
 
-/// Keep application updates independent of the selected node, connection and firmware key.
+/// One shared update coordinator for the main window, application menu and Settings.
 @MainActor final class AppUpdates: ObservableObject {
-    enum Result {
-        case available(String), current, unavailable
+    enum Phase: Equatable {
+        case idle, current, unavailable
+        case available(AppRelease), downloading(AppRelease), verifying(AppRelease), ready(AppRelease)
+        case failed(AppRelease, String), launch(String)
     }
 
-    @Published var result: Result?
-    @Published var checking = false
+    static let automaticKey = "automaticAppUpdates"
+    static let privateKey = "privateAppReleaseAccess"
+    static let checkedKey = "lastAppUpdateCheck"
+    static let checkInterval: TimeInterval = 86_400
 
-    /// Limit automatic lookups across launches. A failed background request stays silent.
+    @Published var automatic: Bool {
+        didSet {
+            defaults.set(automatic, forKey: Self.automaticKey)
+            if !automatic && !transferActive && !ready { bannerVisible = false }
+        }
+    }
+    @Published var privateAccess: Bool {
+        didSet {
+            defaults.set(privateAccess, forKey: Self.privateKey)
+            guard privateAccess != oldValue, canCheck else { return }
+            phase = .idle
+            bannerVisible = false
+            lastCheck = nil
+            defaults.removeObject(forKey: Self.checkedKey)
+        }
+    }
+
+    @Published private(set) var phase: Phase = .idle
+    @Published private(set) var progress = 0.0
+    @Published private(set) var checking = false
+    @Published private(set) var bannerVisible = false
+    @Published private(set) var lastCheck: Date?
+    @Published private(set) var discardFailed = false
+    let installed: String
+    private let defaults: UserDefaults
+    private let services: AppUpdateServices
+    private(set) var transfer: Task<Void, Never>?
+    private var operation = UUID()
+
+    var configured: Bool { services.configured }
+    var ready: Bool {
+        if case .ready = phase { return true }
+        return false
+    }
+    var transferActive: Bool {
+        switch phase {
+        case .downloading, .verifying: return true
+        default: return false
+        }
+    }
+    var canCheck: Bool { !checking && !transferActive && !ready }
+
+    /// Retain the previous daily-check preference. Private repository access always requires opt-in.
+    init(defaults: UserDefaults = .standard, services: AppUpdateServices = .live,
+         installed: String = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "",
+         launchNotice: String? = nil) {
+        self.defaults = defaults
+        self.services = services
+        self.installed = installed
+        automatic = defaults.object(forKey: Self.automaticKey) as? Bool ?? true
+        privateAccess = defaults.bool(forKey: Self.privateKey)
+        let previous = defaults.double(forKey: Self.checkedKey)
+        if previous.isFinite && previous > 0 { lastCheck = Date(timeIntervalSince1970: previous) }
+        if let launchNotice {
+            phase = .launch(launchNotice)
+            bannerVisible = true
+        }
+    }
+
+    /// Account for sleep and clock changes, using the same timestamp across launches.
+    func delay(at date: Date) -> TimeInterval {
+        guard let lastCheck else { return 0 }
+        let elapsed = date.timeIntervalSince(lastCheck)
+        // Unix timestamp round trips can put the saved date a fraction of a second ahead.
+        return elapsed < -1 ? 0 : max(0, Self.checkInterval - max(0, elapsed))
+    }
+
+    /// A daily check can offer a release but never initiates a download.
     func monitor() async {
-        let defaults = UserDefaults.standard
-        let key = "lastAppUpdateCheck"
-        while !Task.isCancelled {
-            let elapsed = Date().timeIntervalSince1970 - defaults.double(forKey: key)
-            if elapsed < 0 || elapsed >= 86_400 {
+        while automatic && !Task.isCancelled {
+            if delay(at: .now) == 0 && canCheck {
                 await check(manual: false)
             }
-            do { try await Task.sleep(for: .seconds(3600)) } catch { return }
+            do { try await Task.sleep(for: .seconds(max(30, delay(at: .now)))) }
+            catch { return }
         }
     }
 
-    /// Make a single anonymous GitHub request without profile data or access tokens.
+    /// Manual checks bypass the schedule. Automatic failures are visible in Settings only.
     func check(manual: Bool) async {
-        guard !checking else { return }
+        guard canCheck, manual || (automatic && delay(at: .now) == 0), !Task.isCancelled else { return }
         checking = true
         defer { checking = false }
-        let endpoint = URL(string: "https://api.github.com/repos/valeriogioia/RGNodeManager/releases/latest")!
+        let access = privateAccess
+        let result: Phase
         do {
-            let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""
-            let data = try await GitHubReleases.fetch(endpoint, limit: 262_144)
-            try Task.checkCancellation()
-            if let tag = try AppRelease.newerVersion(data, installed: version) {
-                result = .available(tag)
+            if let release = try await services.latest(installed, access) {
+                result = .available(release)
             } else {
-                result = manual ? .current : nil
+                result = .current
             }
-        } catch {
-            if Task.isCancelled { return }
-            if manual { result = .unavailable }
-        }
-        UserDefaults.standard.set(Date().timeIntervalSince1970, forKey: "lastAppUpdateCheck")
+        } catch { result = .unavailable }
+        guard !Task.isCancelled, (manual || automatic), access == privateAccess else { return }
+        let completed = Date()
+        lastCheck = completed
+        defaults.set(completed.timeIntervalSince1970, forKey: Self.checkedKey)
+        // Keep the launch notice visible unless we have a newer version to offer.
+        if !manual, case .launch = phase, bannerVisible, result == .current || result == .unavailable { return }
+        phase = result
+        if case .available = result { bannerVisible = true } else { bannerVisible = manual }
     }
-}
 
-/// Offer a manual download without interrupting an active radio transfer or opening another sheet.
-struct AppUpdateBanner: View {
-    let result: AppUpdates.Result
-    let dismiss: () -> Void
+    /// Keep a dismissed offer or staged download available through Settings.
+    func dismiss() {
+        guard !transferActive else { return }
+        bannerVisible = false
+    }
 
-    var body: some View {
-        HStack(spacing: 16) {
-            switch result {
-            case .available(let tag):
-                Label("RGNode Manager \(tag) is available.", systemImage: "arrow.down.circle")
-                Spacer()
-                Link("Release notes", destination: AppRelease.latest)
-                Link("Download for Apple Silicon", destination: AppRelease.download)
-            case .current:
-                Label("RGNode Manager is up to date.", systemImage: "checkmark.circle")
-                Spacer()
-                Link("Release notes", destination: AppRelease.latest)
-            case .unavailable:
-                Label("Couldn’t check for app updates. Open GitHub and sign in if needed.", systemImage: "info.circle")
-                Spacer()
-                Link("View releases", destination: AppRelease.latest)
-            }
-            IconTap(symbol: "xmark", hint: "Dismiss app update", color: .pale, perform: dismiss)
+    /// Only the confirmation button may start a transfer, for the exact release that was presented.
+    func confirm(_ release: AppRelease) {
+        guard canCheck, configured, release.signed else { return }
+        switch phase {
+        case .available(let offered), .failed(let offered, _):
+            guard offered == release else { return }
+        default: return
         }
-        .font(.system(size: 14, weight: .medium)).foregroundStyle(.white).tint(Color.ice)
-        .padding(.horizontal, 22).padding(.vertical, 4).background(Color.navy)
+        let token = UUID()
+        operation = token
+        let access = privateAccess
+        progress = 0
+        bannerVisible = true
+        phase = .downloading(release)
+        transfer = Task { [self] in
+            defer { if operation == token { transfer = nil } }
+            do {
+                try Task.checkCancellation()
+                let payload = try await services.download(release, access) { [weak self] value in
+                    Task { @MainActor in
+                        guard let self, self.operation == token, self.phase == .downloading(release),
+                              value.isFinite, value > self.progress else { return }
+                        self.progress = min(1, value)
+                    }
+                }
+                try Task.checkCancellation()
+                guard operation == token else { return }
+                progress = 1
+                phase = .verifying(release)
+                let stage = services.stage
+                try await Task.detached(priority: .userInitiated) { try stage(release, payload) }.value
+                phase = .ready(release)
+            } catch {
+                guard operation == token else { return }
+                let detail = phase == .verifying(release)
+                    ? "Couldn’t verify or save the update. The installed app is unchanged."
+                    : "Couldn’t download the complete update. Check your connection and try again."
+                phase = .failed(release, (error as? UpdateInstaller.Failure)?.localizedDescription ?? detail)
+            }
+        }
+    }
+
+    /// Stop the download while it is still in transit. Verification commits the staged update atomically.
+    func cancelDownload() {
+        guard case .downloading(let release) = phase else { return }
+        operation = UUID()
+        transfer?.cancel()
+        transfer = nil
+        phase = .available(release)
+        progress = 0
+    }
+
+    /// Allow a previously confirmed update to be withdrawn before the next launch.
+    func removePending() {
+        guard case .ready(let release) = phase else { return }
+        do {
+            try services.discard()
+            phase = .available(release)
+            bannerVisible = false
+            discardFailed = false
+        } catch {
+            discardFailed = true
+            bannerVisible = true
+        }
     }
 }

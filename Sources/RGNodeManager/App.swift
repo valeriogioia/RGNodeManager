@@ -2,6 +2,7 @@ import SwiftUI
 
 @MainActor final class ManagerDelegate: NSObject, NSApplicationDelegate {
     weak var model: Manager?
+    weak var updates: AppUpdates?
 
     /// Close a single-window utility when its last window closes.
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
@@ -32,32 +33,60 @@ import SwiftUI
             alert.addButton(withTitle: "Discard and Quit")
             if alert.runModal() != .alertSecondButtonReturn { return .terminateCancel }
         }
+        if let updates, updates.transferActive {
+            if case .verifying = updates.phase {
+                let alert = NSAlert()
+                alert.messageText = "Verifying the app update"
+                alert.informativeText = "Wait for verification to finish before quitting Manager."
+                alert.runModal()
+                return .terminateCancel
+            }
+            let alert = NSAlert()
+            alert.messageText = "Quit before the download finishes?"
+            alert.informativeText = "Quitting now cancels the app update download."
+            alert.addButton(withTitle: "Keep Downloading")
+            alert.addButton(withTitle: "Cancel Download and Quit")
+            guard alert.runModal() == .alertSecondButtonReturn else { return .terminateCancel }
+            updates.cancelDownload()
+        }
         model.close()
         return .terminateNow
     }
 }
 
-@main struct ManagerApp: App {
+/// Process a confirmed package before asking for the identity or starting Reticulum.
+@main @MainActor enum LaunchManager {
+    /// Transfer control to SwiftUI only once the next-launch installer has finished.
+    static func main() {
+        launchNotice = UpdateInstaller.live.applyOnLaunch()
+        ManagerApp.main()
+    }
+
+    private(set) static var launchNotice: String?
+}
+
+struct ManagerApp: App {
     @NSApplicationDelegateAdaptor(ManagerDelegate.self) private var delegate
     @Environment(\.openWindow) private var openWindow
-    @AppStorage("automaticAppUpdates") private var automatic = true
-    @StateObject private var updates = AppUpdates()
+    @StateObject private var updates = AppUpdates(launchNotice: LaunchManager.launchNotice)
     @StateObject private var model = Manager(file: Manager.location)
     var body: some Scene {
         Window("RGNode Manager", id: "main") {
             VStack(spacing: 0) {
-                if let result = updates.result {
-                    AppUpdateBanner(result: result) { updates.result = nil }
+                if updates.bannerVisible && !model.firmwareBusy && model.panel != .sending {
+                    AppUpdateBanner(updates: updates)
                 }
                 Shell().environmentObject(model)
             }
                 .task { await model.scheduleTelemetry() }
-                .task(id: automatic) {
-                    if automatic { await updates.monitor() }
-                }
+                .task(id: [updates.automatic, updates.privateAccess]) { await updates.monitor() }
                 .frame(minWidth: 940, minHeight: 620)
                 .preferredColorScheme(.dark)
-                .onAppear { delegate.model = model }
+                .onAppear {
+                    delegate.model = model
+                    delegate.updates = updates
+                    UpdateInstaller.live.markSuccessfulLaunch()
+                }
                 .onChange(of: model.managingKey || model.firmwareBusy || model.panel == .sending || !model.changes.isEmpty) { _, busy in
                     NSApp.windows.first(where: { $0.contentView?.window?.title == "RGNode Manager" })?
                         .standardWindowButton(.closeButton)?.isEnabled = !busy
@@ -70,11 +99,10 @@ import SwiftUI
                 Button("About RGNode Manager") { openWindow(id: "about") }
                 Button(updates.checking ? "Checking for App Updates…" : "Check for App Updates…") {
                     Task { await updates.check(manual: true) }
-                }.disabled(updates.checking)
-                Toggle("Automatically Check for App Updates", isOn: $automatic)
+                }.disabled(!updates.canCheck)
             }
             CommandMenu("Node") {
-                Button("Reticulum Connection…") { model.openConnection() }.keyboardShortcut(",")
+                Button("Reticulum Connection…") { model.openConnection() }.keyboardShortcut(",", modifiers: [.command, .option])
                     .disabled(!model.canNavigate || model.page == .connection)
                 Button("Add Node…") { model.beginAdd() }.keyboardShortcut("n")
                     .disabled(!model.canNavigate || !model.profile.configured || model.page != .settings)
@@ -90,6 +118,10 @@ import SwiftUI
                     .disabled(!model.canNavigate || model.page != .settings)
             }
         }
+
+        Settings {
+            AppSettings(updates: updates)
+        }.windowResizability(.contentSize)
 
         Window("About RGNode Manager", id: "about") {
             AboutManager().preferredColorScheme(.dark)

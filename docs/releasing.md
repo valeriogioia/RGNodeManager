@@ -8,6 +8,20 @@ The maintainer decides when to ship the macOS app and which tested commit to pub
 
 Record each noticeable change in [CHANGELOG.md](../CHANGELOG.md) under `## Unreleased`. Give it a `###` heading and explain what users can now do or what problem was fixed. Keep technical details in [TECHNICAL.md](../TECHNICAL.md). The release notes come directly from the dated changelog section.
 
+## Configure the publishing Mac
+
+Run this command once from a trusted checkout on the Mac that will sign app updates.
+
+```sh
+tools/release.py setup
+```
+
+The command installs a stable `UpdateSigner` executable in `~/Library/Application Support/RGNode Manager Publishing/`. It generates a dedicated Ed25519 key in the login Keychain under **RGNode Manager app update signing key** and saves only the base64 public key in `Ed25519.pub` beside the executable. The private key stays in the local Keychain and signer process. Keep that Keychain available for future releases. If macOS prompts for access, check the executable and item before approving.
+
+Repeated setup reuses the same key and can restore its missing public file. It refuses to overwrite a different public key or generate a new private key when a public file already exists. Stop if the key is lost or the values disagree. Existing installations trust the original key, so replacing it requires an explicit migration plan.
+
+`tools/build.sh` reads only the public file and inserts `RGNodeUpdatePublicKey` in the staged app's Info.plist before code signing. It leaves `tools/Info.plist` unchanged. Local builds without a public file omit the pin. Official packages require the pin and its matching Keychain item. Keep the signer, keys and cache out of Git and out of the app's resources.
+
 ## Prepare a candidate
 
 Start on a clean `main` or `release/*` branch with the local tags up to date. Run commands from the repository root with Git, Python 3, Xcode and Swift 6 available. The examples below use 0.3.0.
@@ -40,11 +54,28 @@ tools/release.py notes
 tools/release.py package
 ```
 
-`package` runs `tools/build.sh` and `tools/verify.sh`, checks that the ZIP carries the selected version and build, and creates a directory under `dist/releases/v0.3.0/` named for the build number and first 12 characters of the Git commit. It contains the Apple Silicon ZIP named `RGNode-Manager-macOS-arm64.zip` and `SHA256SUMS.txt`. Existing packages stay intact.
+`package` runs `tools/build.sh` and `tools/verify.sh`, then checks the app identity, version, build and public key. The updater accepts ZIPs up to 128 MiB. The command stages three files together under `dist/releases/v0.3.0/` in a directory named for the build number and first 12 characters of the Git commit. Existing packages stay intact.
 
-The default package is ad hoc signed. Describe the signature and the macOS first-open procedure accurately in the release notes. The tool never submits a build to Apple. If using [Developer ID and notarization](../TECHNICAL.md), complete those steps separately, verify the final stapled ZIP, then use that ZIP and a fresh checksum for publication.
+- `RGNode-Manager-macOS-arm64.zip` contains the verified app.
+- `SHA256SUMS.txt` records the SHA-256 digest of that exact ZIP.
+- `RGNode-Manager-macOS-arm64.zip.sig` holds the detached Ed25519 update signature.
 
-In the directory printed by `package`, run `shasum -a 256 -c SHA256SUMS.txt`. Extract the ZIP and open the app on Apple Silicon running macOS 14 or later. Check the changes, first launch, identity recovery with test data, and reconnection to a test node. Resolve any blocking problems before tagging. For a revised build, repeat the package and verification steps.
+The signature covers the UTF-8 bytes of `RGNode Manager update v1\n<tag>\nRGNode-Manager-macOS-arm64.zip\n<digest>\n`. Replace `<tag>` with the exact tag such as `v0.3.0` and `<digest>` with the 64 lowercase hexadecimal digits in the checksum file. Each `\n` represents a single LF, including the last one. The signature file contains the 64 raw signature bytes encoded as one base64 line ending in LF.
+
+The default macOS code signature is ad hoc. Describe the macOS signature and first-open procedure accurately in the release notes. The Ed25519 update signature is required for both ad hoc and Developer ID packages.
+
+For [Developer ID and notarization](../TECHNICAL.md), use the following sequence in place of `package` after configuring the certificate and notary profile. Only run the submission command when authorized to send the app to Apple.
+
+```sh
+SIGN_IDENTITY="Developer ID Application: Example Organization (TEAMID)" tools/build.sh
+tools/verify.sh
+tools/notarize.sh --submit "RGNodeManager-Notary"
+tools/release.py sign
+```
+
+`sign` verifies the final `dist/RGNode-Manager.zip` again, computes a fresh checksum and signs the stapled bytes without rebuilding. Use the same command after any authorized change to the final ZIP. Move an existing package for the same commit aside first. Never reuse an earlier signature or checksum after changing the ZIP.
+
+In the directory printed by `package` or `sign`, run `shasum -a 256 -c SHA256SUMS.txt`. Extract the ZIP and open the app on Apple Silicon running macOS 14 or later. Check the changes, first launch, identity recovery with test data, and reconnection to a test node. Resolve any blocking problems before tagging. For a revised build, repeat the package and verification steps.
 
 ## Tag and publish
 
@@ -60,8 +91,8 @@ The tool prints the commands for the next steps. Review the selected branch, tag
 
 1. Push the branch and tag through the configured `origin` remote. If the branch has already been published, you can push just the tag.
 2. Save the notes from the tagged commit using `tools/release.py notes --commit v0.3.0`. Review the text and include installation details for this build.
-3. For the newest stable release, use the printed command with `--verify-tag --latest`. Attach both files and keep their names unchanged. Wait for both uploads before publishing. If publishing an older maintenance build use `--latest=false`. For a preview use `--prerelease` in place of `--latest`. Preserve the repository visibility.
-4. Open [Latest](https://github.com/valeriogioia/RGNodeManager/releases/latest) and check the selected version. Download the [ZIP](https://github.com/valeriogioia/RGNodeManager/releases/latest/download/RGNode-Manager-macOS-arm64.zip) and [checksum](https://github.com/valeriogioia/RGNodeManager/releases/latest/download/SHA256SUMS.txt) into an empty directory. Use an authorized account for a private repository. Run `shasum -a 256 -c SHA256SUMS.txt` again and compare with the original package.
+3. For the newest stable release, use the printed command with `--verify-tag --latest`. Attach all three files and keep their names unchanged. Wait for all uploads before publishing. If publishing an older maintenance build use `--latest=false`. For a preview use `--prerelease` in place of `--latest`. Preserve the repository visibility.
+4. Open [Latest](https://github.com/valeriogioia/RGNodeManager/releases/latest) and check the selected version. Download the [ZIP](https://github.com/valeriogioia/RGNodeManager/releases/latest/download/RGNode-Manager-macOS-arm64.zip), [checksum](https://github.com/valeriogioia/RGNodeManager/releases/latest/download/SHA256SUMS.txt) and [signature](https://github.com/valeriogioia/RGNodeManager/releases/latest/download/RGNode-Manager-macOS-arm64.zip.sig) into an empty directory. Use an authorized account for a private repository. Run `shasum -a 256 -c SHA256SUMS.txt` again and compare all three files with the original package.
 5. The [README](../README.md) and app use [GitHub’s permanent release links](https://docs.github.com/en/repositories/releasing-projects-on-github/linking-to-releases). No per-release edits are needed. Check for the banner from an older app once the release is public.
 
 Keep generated packages, certificates, credentials, private identities, keys and test profiles outside Git.

@@ -16,7 +16,13 @@ The app runs on macOS 14 Sonoma or later. It includes Reticulum and LXMF. No sep
 
 If macOS reports malware or a damaged app, stop and check the download.
 
-**App updates.** Manager checks GitHub for a new public app release once a day while running. The app menu also has **Check for App Updates…** and a switch for automatic checks. A banner offers release notes and the download. Wait for any active node operation to finish, quit Manager and replace the app in Applications. GitHub may require you to sign in through your browser for private releases. You can also follow [all releases](https://github.com/valeriogioia/RGNodeManager/releases) on GitHub.
+### App updates
+
+Open **RGNode Manager → Settings…** (⌘,) or click the gear to turn daily update checks on or off. **Check now** works at any time. Manager checks GitHub once every 24 hours while open or the next time it starts.
+
+When the banner offers a new version, review **Release notes**, choose **Update…** and confirm **Download Update**. You can keep working during the download. Once Manager verifies the update, it installs the next time you quit and reopen the app. **Cancel update** removes a pending update before then. This does not update your node’s firmware.
+
+For older builds or a copy that Manager cannot replace, download the ZIP from [GitHub Releases](https://github.com/valeriogioia/RGNodeManager/releases), finish any node operation, quit and replace the app in Applications. Private repositories require access. Under **Private GitHub releases**, you can allow Manager to use an already signed-in GitHub CLI on this Mac. Public releases work without it.
 
 ![LoRa radio settings with changes to spreading factor and transmit power ready for review](docs/screenshots/LoRa.png)
 

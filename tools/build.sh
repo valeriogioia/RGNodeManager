@@ -43,7 +43,17 @@ resources="$bundle/Contents/Resources"
 mkdir -p "$resources" "$bundle/Contents/MacOS"
 # Drop linker debug maps containing absolute build paths before sealing the app.
 xcrun strip -S -o "$bundle/Contents/MacOS/RGNodeManager" "$binary"
-cp tools/Info.plist "$bundle/Contents/"
+# A publishing Mac pins the update public key before the app's signature seals the plist.
+"$python" - "$bundle/Contents/Info.plist" <<'PY'
+import sys
+from pathlib import Path
+from tools.release import bundle_plist
+
+try:
+    bundle_plist(Path(sys.argv[1]))
+except (OSError, ValueError) as error:
+    sys.exit(f"Bundle stopped. {error}")
+PY
 cp Art/Mast.png .build/Icon.icns LICENSE NOTICE "$resources/"
 ditto .build/runtime/Radio "$resources/Radio"
 "$python" tools/notices.py "$resources"
