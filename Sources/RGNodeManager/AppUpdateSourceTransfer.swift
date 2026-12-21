@@ -110,7 +110,7 @@ enum AppUpdateRequest: Sendable, Equatable {
         return try await collect(child, timeout: .seconds(timeout), progress: progress)
     }
 
-    /// Drain nonblocking stdout on the cooperative executor. Always reap this child before returning.
+    /// Drain nonblocking stdout on the cooperative executor. Bound the wait for termination on errors and cancellation.
     func collect(_ child: Process, timeout: Duration, progress: (@Sendable (Double) -> Void)?) async throws -> Data {
         try Task.checkCancellation()
         let pipe = Pipe()
@@ -123,32 +123,40 @@ enum AppUpdateRequest: Sendable, Equatable {
         guard fcntl(fd, F_SETFL, O_NONBLOCK) != -1 else { throw URLError(.cannotOpenFile) }
         let deadline = ContinuousClock.now.advanced(by: timeout)
         do { try child.run() } catch { throw URLError(.cannotOpenFile) }
-        let pid = child.processIdentifier
-        defer {
-            // The read loop already observes normal termination. Only wait when stopping an active child.
+        var buffer = AppUpdateBuffer(request: self, progress: progress)
+        do {
+            var chunk = [UInt8](repeating: 0, count: 65_536)
+            var ended = false
+            while !ended || child.isRunning {
+                try Task.checkCancellation()
+                guard ContinuousClock.now < deadline else { throw URLError(.timedOut) }
+                if !ended {
+                    let count = Darwin.read(fd, &chunk, chunk.count)
+                    if count > 0 {
+                        try buffer.append(Data(chunk.prefix(count)))
+                        continue
+                    }
+                    if count == 0 { ended = true }
+                    else if errno != EAGAIN && errno != EINTR { throw URLError(.cannotDecodeContentData) }
+                }
+                if !ended || child.isRunning { try await Task.sleep(for: .milliseconds(5)) }
+            }
+            try Task.checkCancellation()
+        } catch {
+            // A cancelled task cannot sleep. Allow Foundation to reap the child on a fresh task,
+            // without entering waitUntilExit's unbounded run loop on a cooperative thread.
+            let pid = child.processIdentifier
             if pid > 0 && child.isRunning {
                 kill(pid, SIGKILL)
-                child.waitUntilExit()
+                await Task.detached {
+                    let limit = ContinuousClock.now.advanced(by: .seconds(2))
+                    while child.isRunning && ContinuousClock.now < limit {
+                        try? await Task.sleep(for: .milliseconds(5))
+                    }
+                }.value
             }
+            throw error
         }
-        var buffer = AppUpdateBuffer(request: self, progress: progress)
-        var chunk = [UInt8](repeating: 0, count: 65_536)
-        var ended = false
-        while !ended || child.isRunning {
-            try Task.checkCancellation()
-            guard ContinuousClock.now < deadline else { throw URLError(.timedOut) }
-            if !ended {
-                let count = Darwin.read(fd, &chunk, chunk.count)
-                if count > 0 {
-                    try buffer.append(Data(chunk.prefix(count)))
-                    continue
-                }
-                if count == 0 { ended = true }
-                else if errno != EAGAIN && errno != EINTR { throw URLError(.cannotDecodeContentData) }
-            }
-            if !ended || child.isRunning { try await Task.sleep(for: .milliseconds(5)) }
-        }
-        try Task.checkCancellation()
         guard child.terminationReason == .exit, child.terminationStatus == 0 else {
             throw URLError(.userAuthenticationRequired)
         }
