@@ -10,6 +10,8 @@ RGNode Manager lets you read and change your radio node’s settings from a Mac.
 
 The app runs on macOS 14 Sonoma or later. It includes Reticulum and LXMF. No separate installation or build is needed.
 
+This page describes the `main` branch. Features listed under **Unreleased** in the [changelog](CHANGELOG.md) arrive in the download with the next release.
+
 1. Download the app ZIP above and extract it. Move **RGNode Manager.app** to **Applications**.
 2. Open the app. This build uses an ad hoc signature and has not been notarized by Apple.
 3. If macOS cannot verify the developer, dismiss the alert. If you trust the download, go to **System Settings → Privacy & Security**, find RGNode Manager under **Security** and choose **Open Anyway**. Confirm when prompted. [Apple’s instructions](https://support.apple.com/guide/mac-help/mh40616/mac) explain this one-time exception.
@@ -116,6 +118,10 @@ The update option is for board firmware. Downloading a new version of RGNode Man
 Manager stores your private LXMF identity in the macOS login Keychain or in the encrypted file you choose. An optional private firmware signing key is stored separately on this Mac. The app never saves the backup passphrase. **Settings → Local identity → Manage key → Forget signing key on this Mac…** removes the selected signing key from Keychain and keeps your encrypted backup. Update checks contact GitHub without sending your node address, identity or settings. When using Keychain, macOS may ask you after an app update to allow access to the **RGNode Manager updater** item so the app can reuse your identity. Local connection details, addresses, cached settings, telemetry history, and Reticulum state live in Application Support. Cached settings can include network names and coordinates. Password drafts stay in memory and are excluded from the profile. A raw Reticulum identity is unencrypted. Treat it as a secret.
 
 This is an independent, early release. Automated tests cover signed LXMF exchanges with a simulated node, including readback and confirmation. Physical RGNode hardware and USB radio operation still need field validation.
+
+## Security
+
+Report a vulnerability privately as described in the [security policy](SECURITY.md). Please keep it out of public issues until a fix is available.
 
 ## Build
 
