@@ -1,7 +1,88 @@
 import SwiftUI
 
-/// A native macOS Settings window. These controls belong to the app, independently of any selected node.
+/// Keep app preferences and the shared Reticulum profile separate from the active node editor.
 struct AppSettings: View {
+    @ObservedObject var updates: AppUpdates
+    @ObservedObject var settings: SettingsWindow
+    @EnvironmentObject private var model: Manager
+
+    private var canShowConnection: Bool {
+        !model.profile.identity.isEmpty && model.profile.configured && model.hasNode && model.page != .connection
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            Picker("Settings section", selection: $settings.pane) {
+                ForEach(SettingsPane.allCases, id: \.self) { pane in
+                    Text(pane.rawValue).tag(pane)
+                }
+            }
+            .labelsHidden().pickerStyle(.segmented).controlSize(.large).frame(width: 440)
+            .padding(.vertical, 16).frame(maxWidth: .infinity).background(Color.sidebar)
+            .disabled(model.managingKey || (model.settingsConnectionActive && model.connecting))
+            Line()
+            Group {
+                switch settings.pane {
+                case .general:
+                    ScrollView { GeneralSettings(updates: updates) }
+                case .identity:
+                    if model.profile.identity.isEmpty {
+                        setupMessage("Create, restore or unlock your LXMF identity in the main window first.")
+                    } else {
+                        ScrollView { localIdentity }
+                    }
+                case .connection:
+                    if canShowConnection {
+                        Connections(closeSettings: settings.close)
+                    } else {
+                        setupMessage("Finish setting up your first node in the main window. You can then change the shared Reticulum connection here.")
+                    }
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+        .onChange(of: settings.pane == .connection && canShowConnection, initial: true) { _, visible in
+            if visible { model.beginSettingsConnection() }
+        }
+        .onExitCommand { settings.close() }
+        .frame(width: 740, height: 592)
+        .font(.system(size: 15)).foregroundStyle(.white).background(Color.base)
+        .tint(Color.coral).preferredColorScheme(.dark)
+    }
+
+    private var localIdentity: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            VStack(alignment: .leading, spacing: 5) {
+                Heading("Local identity")
+                Text("All nodes on this Mac use this LXMF identity.").foregroundStyle(Color.pale)
+            }
+            IdentityDetails().disabled(model.panel != nil || model.connecting)
+            if let message = identityNotice {
+                Note(message, "info.circle")
+            } else if !model.notice.isEmpty {
+                Note(model.notice, "checkmark.circle", .ok)
+            }
+        }.padding(.horizontal, 30).padding(.vertical, 23)
+    }
+
+    private var identityNotice: String? {
+        if model.panel != nil { return "Finish the open task in the main window to manage this identity." }
+        if model.connecting { return "Wait for Reticulum to finish connecting." }
+        return nil
+    }
+
+    /// The main setup assistant owns initial profile creation and recovery.
+    private func setupMessage(_ text: String) -> some View {
+        VStack(alignment: .leading, spacing: 16) {
+            Heading(settings.pane.rawValue)
+            Note(text)
+            Action("Return to setup", "arrow.left") { settings.close() }
+        }.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading).padding(30)
+    }
+}
+
+/// Application updates are independent of node firmware and connection changes.
+private struct GeneralSettings: View {
     @ObservedObject var updates: AppUpdates
     @State private var advanced = false
 
@@ -49,8 +130,7 @@ struct AppSettings: View {
                 Text("Node firmware is managed separately.").font(.system(size: 13)).foregroundStyle(Color.pale)
             }
         }
-        .font(.system(size: 14)).padding(24).frame(width: 540)
-        .foregroundStyle(.white).background(Color.base).tint(Color.coral).preferredColorScheme(.dark)
+        .font(.system(size: 14)).padding(.horizontal, 30).padding(.vertical, 23)
     }
 }
 
@@ -59,6 +139,7 @@ private struct UpdateStatus: View {
     @ObservedObject var updates: AppUpdates
     let compact: Bool
     @State private var confirmation: AppRelease?
+    @Environment(\.managerSettings) private var settings
 
     var body: some View {
         Group {
@@ -162,7 +243,7 @@ private struct UpdateStatus: View {
             case .ready:
                 Action("Cancel update", "xmark.circle", .link, 30) { updates.removePending() }
             case .unavailable:
-                if compact { SettingsLink { Text("Settings…") } }
+                if compact { Button("Settings…") { settings?.show(.general) } }
             default: EmptyView()
             }
         }

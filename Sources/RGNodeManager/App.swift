@@ -11,6 +11,7 @@ import SwiftUI
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         guard let model else { return .terminateNow }
         if model.managingKey { return .terminateCancel }
+        if model.settingsConnectionActive && model.connecting { return .terminateCancel }
         if model.firmwareBusy && model.firmware.phase == .installing {
             let alert = NSAlert()
             alert.messageText = "Firmware update in progress"
@@ -33,6 +34,7 @@ import SwiftUI
             alert.addButton(withTitle: "Discard and Quit")
             if alert.runModal() != .alertSecondButtonReturn { return .terminateCancel }
         }
+        guard SettingsWindow.canClose(model) else { return .terminateCancel }
         if let updates, updates.transferActive {
             if case .verifying = updates.phase {
                 let alert = NSAlert()
@@ -70,6 +72,8 @@ struct ManagerApp: App {
     @Environment(\.openWindow) private var openWindow
     @StateObject private var updates = AppUpdates(launchNotice: LaunchManager.launchNotice)
     @StateObject private var model = Manager(file: Manager.location)
+    @StateObject private var settings = SettingsWindow()
+
     var body: some Scene {
         Window("RGNode Manager", id: "main") {
             VStack(spacing: 0) {
@@ -78,11 +82,13 @@ struct ManagerApp: App {
                 }
                 Shell().environmentObject(model)
             }
+                .environment(\.managerSettings, settings)
                 .task { await model.scheduleTelemetry() }
                 .task(id: [updates.automatic, updates.privateAccess]) { await updates.monitor() }
                 .frame(minWidth: 940, minHeight: 620)
                 .preferredColorScheme(.dark)
                 .onAppear {
+                    settings.attach(model: model, updates: updates)
                     delegate.model = model
                     delegate.updates = updates
                     UpdateInstaller.live.markSuccessfulLaunch()
@@ -101,15 +107,17 @@ struct ManagerApp: App {
                     Task { await updates.check(manual: true) }
                 }.disabled(!updates.canCheck)
             }
+            CommandGroup(replacing: .appSettings) {
+                Button("Settings…") { settings.show() }.keyboardShortcut(",")
+                Button("Local Identity…") { settings.show(.identity) }.keyboardShortcut("i")
+                Button("Reticulum Connection…") { settings.show(.connection) }
+                    .keyboardShortcut(",", modifiers: [.command, .option])
+            }
             CommandMenu("Node") {
-                Button("Reticulum Connection…") { model.openConnection() }.keyboardShortcut(",", modifiers: [.command, .option])
-                    .disabled(!model.canNavigate || model.page == .connection)
                 Button("Add Node…") { model.beginAdd() }.keyboardShortcut("n")
                     .disabled(!model.canNavigate || !model.profile.configured || model.page != .settings)
                 Button("Edit Saved Node…") { model.editSavedNode() }
                     .disabled(!model.canNavigate || !model.hasNode || model.page != .settings)
-                Button("Identity & Release Key…") { model.panel = .identity }.keyboardShortcut("i")
-                    .disabled(!model.canNavigate)
                 Divider()
                 Button("Check for Firmware Updates…") { model.checkFirmware() }
                     .disabled(!model.canNavigate || !model.hasNode || model.page != .settings)
@@ -118,10 +126,6 @@ struct ManagerApp: App {
                     .disabled(!model.canNavigate || model.page != .settings)
             }
         }
-
-        Settings {
-            AppSettings(updates: updates)
-        }.windowResizability(.contentSize)
 
         Window("About RGNode Manager", id: "about") {
             AboutManager().preferredColorScheme(.dark)

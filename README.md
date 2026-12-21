@@ -18,7 +18,7 @@ If macOS reports malware or a damaged app, stop and check the download.
 
 ### App updates
 
-Open **RGNode Manager → Settings…** (⌘,) or click the gear to turn daily update checks on or off. **Check now** works at any time. Manager checks GitHub once every 24 hours while open or the next time it starts.
+Open **RGNode Manager → Settings… → General** to turn daily update checks on or off. You can also choose **Check now**. With daily checks enabled, Manager checks GitHub once every 24 hours while open or the next time it starts.
 
 When the banner offers a new version, review **Release notes**, choose **Update…** and confirm **Download Update**. You can keep working during the download. Once Manager verifies the update, it installs the next time you quit and reopen the app. **Cancel update** removes a pending update before then. This does not update your node’s firmware.
 
@@ -38,9 +38,9 @@ These screenshots use example addresses and settings. Select an image to see it 
 
 | Set up your identity and release key | Connect to Reticulum |
 | --- | --- |
-| [![The identity step with options to generate a release key or load an encrypted key](docs/screenshots/Identity.png)](docs/screenshots/Identity.png) | [![Reticulum Connection with saved nodes in the sidebar and a Back to node button](docs/screenshots/Connection.png)](docs/screenshots/Connection.png) |
+| [![First setup with storage options and actions to create an identity or restore a backup](docs/screenshots/Identity.png)](docs/screenshots/Identity.png) | [![Reticulum setup showing a successful TCP server test before adding the first node](docs/screenshots/Connection.png)](docs/screenshots/Connection.png) |
 | **Add a node** | **Read its settings** |
-| [![Add node with Telemetry Address (LXMF) and an optional friendly name](docs/screenshots/Add.png)](docs/screenshots/Add.png) | [![Node name, Ethernet and Wi-Fi settings with the section list in the sidebar](design/Settings.png)](design/Settings.png) |
+| [![Add node with Telemetry Address (LXMF) and an optional friendly name](docs/screenshots/Add.png)](docs/screenshots/Add.png) | [![Node name, Ethernet and Wi-Fi settings with the section list in the sidebar](docs/screenshots/Network.png)](docs/screenshots/Network.png) |
 
 ## First connection
 
@@ -50,11 +50,23 @@ These screenshots use example addresses and settings. Select an image to see it 
 4. **Connect to Reticulum.** Choose **Continue to connection** and select a connection method. TCP tests check whether the servers accept connections. A signed reply from the node confirms that you can reach it.
 5. **Add the node.** In **Add node**, paste **Telemetry Address (LXMF)** from the board. Optionally enter a **Friendly name** for this Mac. Select **Read via LXMF**.
 
-### If you already have an identity
+## Settings on this Mac
 
-Existing installations keep using Keychain. You can switch storage in **Add node** or **Local identity → Identity & release key…**. The choice applies to all nodes. Your address stays the same and the previous copy remains in place. If you move an encrypted file, choose **Locate encrypted file…** and select the same identity. Keep a separate backup and store its passphrase safely. Manager cannot recover a lost passphrase.
+Click the gear or press **⌘,** to open **Settings**. After first setup, the same identity and Reticulum connection serve all your nodes. The main window keeps your current node and section in view.
 
-Choose **Local identity → Identity & release key…** to generate or load a key at any time. Your LXMF address stays the same. You can copy both values again from **Add node**. Changing the key shown in the app leaves the board’s trusted keys unchanged.
+| Tab | What you can do |
+| --- | --- |
+| [General](design/kit/AppSettings.png) | Check for app updates, manage daily checks and enable private release access. |
+| [Local identity](design/kit/IdentityPane.png) (⌘I) | Copy the updater address, back up your identity, change storage and manage the firmware release key. |
+| [Connection](design/kit/ConnectionPane.png) (⌥⌘,) | Test TCP servers, use a local Reticulum instance or connect a USB RNode. |
+
+Switching tabs keeps your connection draft. Choose **Save connection** to apply it. If you cancel or close Settings with unsaved edits, Manager asks before discarding them. You can return to your node without saving.
+
+### Identity and backups
+
+You can switch storage in **Add node** or **Settings → Local identity**. Your address stays the same and the previous copy remains in place. If you move an encrypted file, choose **Locate encrypted file…** and select the same identity. Keep a separate backup and store its passphrase safely. Manager cannot recover a lost passphrase.
+
+Choose **Settings → Local identity** to generate or load a release key. Your LXMF address stays the same. You can copy both public values again from **Add node**. Changing the key shown in the app leaves the board’s trusted keys unchanged.
 
 ![Identity panel with separate copy controls for the updater address and release public key](docs/screenshots/ReleaseKey.png)
 
@@ -62,7 +74,7 @@ Choose **Local identity → Identity & release key…** to generate or load a ke
 
 ## Saved nodes
 
-Open **Nodes** to switch between saved boards. In **Connection** and **Add node**, you can also select a node in the sidebar. **Back to node** returns to the same section without saving or starting another read. If you have edited the connection, choose whether to discard the changes or keep editing.
+Open **Nodes** in the main window to switch between saved boards. In **Add node**, you can also select a saved node in the sidebar.
 
 Use **Nodes → Edit saved node…** to give the current node a friendly name on this Mac. Clear it to display the name received from the board. Changing the local name sends nothing to the node.
 
@@ -101,7 +113,7 @@ The update option is for board firmware. Downloading a new version of RGNode Man
 
 ## Privacy and status
 
-Manager stores your private LXMF identity in the macOS login Keychain or in the encrypted file you choose. An optional private firmware signing key is stored separately on this Mac. The app never saves the backup passphrase. **Local identity → Identity & release key… → Manage key → Forget signing key on this Mac…** removes the selected signing key from Keychain and keeps your encrypted backup. Update checks contact GitHub without sending your node address, identity or settings. When using Keychain, macOS may ask you after an app update to allow access to the **RGNode Manager updater** item so the app can reuse your identity. Local connection details, addresses, cached settings, telemetry history, and Reticulum state live in Application Support. Cached settings can include network names and coordinates. Password drafts stay in memory and are excluded from the profile. A raw Reticulum identity is unencrypted. Treat it as a secret.
+Manager stores your private LXMF identity in the macOS login Keychain or in the encrypted file you choose. An optional private firmware signing key is stored separately on this Mac. The app never saves the backup passphrase. **Settings → Local identity → Manage key → Forget signing key on this Mac…** removes the selected signing key from Keychain and keeps your encrypted backup. Update checks contact GitHub without sending your node address, identity or settings. When using Keychain, macOS may ask you after an app update to allow access to the **RGNode Manager updater** item so the app can reuse your identity. Local connection details, addresses, cached settings, telemetry history, and Reticulum state live in Application Support. Cached settings can include network names and coordinates. Password drafts stay in memory and are excluded from the profile. A raw Reticulum identity is unencrypted. Treat it as a secret.
 
 This is an independent, early release. Automated tests cover signed LXMF exchanges with a simulated node, including readback and confirmation. Physical RGNode hardware and USB radio operation still need field validation.
 

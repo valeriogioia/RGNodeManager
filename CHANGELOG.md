@@ -2,9 +2,13 @@
 
 ## Unreleased
 
+### Settings for all nodes
+
+Open the gear or press **⌘,** for **General**, **Local identity** (⌘I) and **Connection** (⌥⌘,). The main toolbar keeps **Nodes** and the gear. After first setup, you can test connection changes in Settings without leaving the selected node. Switching tabs preserves your draft, and Manager asks before discarding unsaved changes.
+
 ### App updates on next launch
 
-Use the gear or **RGNode Manager → Settings…** to control daily checks, check immediately or enable access to private releases through GitHub CLI. Confirm a download to see progress and keep working. Manager verifies the signed update and installs it the next time you open the app. You can cancel before then.
+Use **Settings → General** to control daily checks, check immediately or enable access to private releases through GitHub CLI. Confirm a download to see progress and keep working. Manager verifies the signed update and installs it the next time you open the app. You can cancel before then.
 
 ### Telemetry and local history
 

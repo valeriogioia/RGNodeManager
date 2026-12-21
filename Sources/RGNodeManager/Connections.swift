@@ -39,7 +39,7 @@ struct ServerRow: View {
             Entry(title: "Port", text: $server.port, hint: "4242", invalid: !portValid).frame(width: 82)
             TestIndicator(result: result).frame(width: 150, alignment: .leading)
             Action("Test", "", .outline, 32) { m.test(server) }
-                .disabled(!server.valid || result == .testing).frame(width: 66)
+                .disabled(!server.valid || result == .testing || !m.canNavigate).frame(width: 66)
             IconTap(symbol: "trash", hint: "Remove server", color: .pale) {
                 let key = server.id
                 m.checks[key] = nil
@@ -53,11 +53,14 @@ struct ServerRow: View {
 }
 
 struct Connections: View {
+    var closeSettings: (() -> Void)? = nil
     @Environment(\.managerSize) var size
     @EnvironmentObject var m: Manager
     @State private var ports: [String] = []
 
     private var busy: Bool { m.connecting || m.otherCheck == .testing }
+    private var inSettings: Bool { closeSettings != nil }
+    private var canApply: Bool { !inSettings || (m.settingsConnectionActive && m.canNavigate) }
     private var valid: Bool {
         m.connection.valid && (m.connection.mode != .usb || ports.contains(m.connection.usb))
     }
@@ -66,6 +69,9 @@ struct Connections: View {
         VStack(alignment: .leading, spacing: 0) {
             Heading("Reticulum Connection").padding(.bottom, 5)
             Text(detail).foregroundStyle(Color.pale).fixedSize(horizontal: false, vertical: true)
+            if inSettings {
+                connectionFeedback.padding(.top, 8)
+            }
             tabs.padding(.top, size.roomy ? 22 : 13).padding(.bottom, size.roomy ? 24 : 16)
             ScrollViewReader { reader in
                 ScrollView {
@@ -76,7 +82,7 @@ struct Connections: View {
                             Band(m.connection.mode.rawValue, m.connection.mode.icon)
                             if m.connection.mode == .usb { radio } else { shared }
                             HStack {
-                                Action("Test connection", "waveform.path.ecg") { m.testOther() }.disabled(!valid)
+                                Action("Test connection", "waveform.path.ecg") { m.testOther() }.disabled(!valid || !canApply)
                                 TestIndicator(result: m.otherCheck)
                             }
                             if m.otherCheck == .testing && !m.statusText.isEmpty {
@@ -95,21 +101,53 @@ struct Connections: View {
             }
             Line()
             HStack {
-                Action(m.editingLink ? "Back to node" : "Back", "arrow.left", m.editingLink ? .link : .muted) {
-                    m.backFromSetup()
-                }.keyboardShortcut(.cancelAction)
+                if let closeSettings {
+                    Action(m.settingsConnectionDirty ? "Cancel" : "Done", "", .muted) { closeSettings() }
+                } else {
+                    Action(m.editingLink ? "Back to node" : "Back", "arrow.left", m.editingLink ? .link : .muted) {
+                        m.backFromSetup()
+                    }.keyboardShortcut(.cancelAction)
+                }
                 Spacer()
                 if m.connecting && m.otherCheck != .testing {
                     ProgressView().controlSize(.small)
                     Text(m.statusText.isEmpty ? "Connecting…" : m.statusText)
                         .foregroundStyle(Color.pale).lineLimit(2)
                 }
-                Action(m.editingLink ? "Save connection" : "Save & continue", "arrow.right", .primary, 40) {
+                if inSettings && m.settingsConnectionDirty && !m.connecting {
+                    Text("Unsaved changes").font(.system(size: 14)).foregroundStyle(Color.pale)
+                }
+                Action(inSettings || m.editingLink ? "Save connection" : "Save & continue",
+                       inSettings ? "" : "arrow.right", .primary, 40) {
                     m.saveLink()
-                }.disabled(!valid)
+                }.disabled(!valid || !canApply || (inSettings && !m.settingsConnectionDirty))
             }.padding(.top, 16)
         }
         .disabled(busy).padding(.horizontal, 30).padding(.vertical, 23)
+    }
+
+    @ViewBuilder private var connectionFeedback: some View {
+        if m.reading {
+            HStack {
+                if m.settingsConnectionSaved && !m.settingsConnectionDirty {
+                    Note("Connection saved. Reading the current node…", "checkmark.circle", .ok)
+                } else {
+                    Note("Finish or stop the current read before testing or saving.")
+                }
+                Spacer()
+                Action("Stop read", "stop", .outline, 30) { m.stopRead() }
+            }
+        } else if m.telemetryRequest != nil {
+            Note("Wait for the telemetry request to finish before testing or saving.")
+        } else if !m.changes.isEmpty {
+            Note("Review or discard your node changes before testing or saving.", "exclamationmark.triangle", .amber)
+        } else if m.panel != nil || m.managingKey {
+            Note("Finish the current task before testing or saving.")
+        } else if !m.settingsConnectionIssue.isEmpty {
+            Note(m.settingsConnectionIssue, "exclamationmark.triangle", .amber)
+        } else if m.settingsConnectionSaved && !m.settingsConnectionDirty {
+            Note("Connection saved for all nodes.", "checkmark.circle", .ok)
+        }
     }
 
     private var tabs: some View {
@@ -120,7 +158,8 @@ struct Connections: View {
                     if !current {
                         m.connection.mode = mode
                         m.otherCheck = .waiting
-                        m.issue = ""
+                        if inSettings { m.settingsConnectionIssue = "" }
+                        else { m.issue = "" }
                     }
                 } label: {
                     Label(mode.rawValue, systemImage: mode.icon)
@@ -137,7 +176,7 @@ struct Connections: View {
         Band("TCP servers", "server.rack") {
             Action("Test all", "waveform.path.ecg", .dark, 31) {
                 for server in m.connection.servers { m.test(server) }
-            }.disabled(!m.connection.valid || m.checks.values.contains(.testing))
+            }.disabled(!canApply || !m.connection.valid || m.checks.values.contains(.testing))
         }
         HStack(spacing: 14) {
             Caption("Host or IP address").frame(maxWidth: .infinity, alignment: .leading)

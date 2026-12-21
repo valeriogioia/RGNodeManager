@@ -24,7 +24,17 @@ enum ReadPhase { case idle, fetching, waiting, paused, partial, ready }
     @Published var panel: Panel?
     @Published var pendingDestination: NodeDestination?
     @Published var section = Area.ip
-    @Published var connection = LinkConfig()
+    @Published var connection = LinkConfig() {
+        didSet {
+            guard settingsConnectionActive, connection != oldValue else { return }
+            settingsConnectionSaved = false
+            settingsConnectionIssue = ""
+        }
+    }
+    @Published private(set) var settingsConnectionActive = false
+    @Published private(set) var settingsConnectionSaved = false
+    @Published var settingsConnectionIssue = ""
+    var settingsConnectionDirty: Bool { settingsConnectionActive && connection != profile.link }
     @Published var checks: [UUID: TestResult] = [:]
     @Published var otherCheck = TestResult.waiting
     @Published var nodeDraft = NodeDraft()
@@ -287,15 +297,31 @@ enum ReadPhase { case idle, fetching, waiting, paused, partial, ready }
     /// Leave the active connection untouched and ignore outstanding TCP probe results.
     private func resetConnectionDraft() {
         checkEpoch = UUID()
-        issue = ""
+        if !settingsConnectionActive { issue = "" }
+        settingsConnectionIssue = ""
+        settingsConnectionSaved = false
         checks = [:]
         otherCheck = .waiting
         connection = profile.link
     }
 
+    /// Keep a single connection draft across Settings tabs and changes of the selected node.
+    func beginSettingsConnection() {
+        guard !settingsConnectionActive, identity != nil, profile.configured, hasNode, page != .connection else { return }
+        settingsConnectionActive = true
+        resetConnectionDraft()
+    }
+
+    /// Close only the Settings editor after the user has resolved any unsaved changes.
+    func endSettingsConnection() {
+        guard settingsConnectionActive, !connecting else { return }
+        resetConnectionDraft()
+        settingsConnectionActive = false
+    }
+
     /// Begin a fresh edit of the persisted network configuration.
     func openConnection() {
-        guard canNavigate else { return }
+        guard canNavigate, !settingsConnectionActive else { return }
         resetConnectionDraft()
         page = .connection
     }
@@ -330,15 +356,22 @@ enum ReadPhase { case idle, fetching, waiting, paused, partial, ready }
     /// Attach to a local daemon or initialize the selected physical RNode.
     func testOther() { connect(testOnly: true) }
 
-    /// Test an isolated connection draft before making it the startup configuration.
-    private func connect(testOnly: Bool) {
-        guard canNavigate, let identity, connection.valid else { return }
+    /// Validate the draft through the engine, with an injectable startup boundary for offline tests.
+    @discardableResult
+    func connect(testOnly: Bool, startup: (@MainActor (LinkConfig) async throws -> Void)? = nil) -> Task<Void, Never>? {
+        guard canNavigate, let identity, connection.valid, settingsConnectionActive || page == .connection else { return nil }
+        let inSettings = settingsConnectionActive
         let link = connection
         connecting = true
         statusText = "Starting Reticulum…"
-        issue = ""
+        if inSettings {
+            settingsConnectionSaved = false
+            settingsConnectionIssue = ""
+        } else {
+            issue = ""
+        }
         if testOnly { otherCheck = .testing }
-        Task {
+        return Task {
             let start = DispatchTime.now()
             defer {
                 connecting = false
@@ -346,9 +379,14 @@ enum ReadPhase { case idle, fetching, waiting, paused, partial, ready }
             }
             do {
                 if testOnly { engine.shutdown() }
-                try await engine.connect(identity: identity, link: link) { reply in
-                    self.statusText = reply.message ?? ""
+                if let startup {
+                    try await startup(link)
+                } else {
+                    try await engine.connect(identity: identity, link: link) { reply in
+                        self.statusText = reply.message ?? ""
+                    }
                 }
+                try Task.checkCancellation()
                 guard link == connection else {
                     engine.shutdown()
                     otherCheck = .waiting
@@ -360,15 +398,27 @@ enum ReadPhase { case idle, fetching, waiting, paused, partial, ready }
                         max(1, Int((DispatchTime.now().uptimeNanoseconds - start.uptimeNanoseconds) / 1_000_000)))
                     return
                 }
-                profile.link = link
-                profile.configured = true
+                var updated = profile
+                updated.link = link
+                updated.configured = true
+                if let file {
+                    do { try updated.persist(to: file) } catch {
+                        throw EngineFailure.rejected("Could not save the connection. Check Application Support permissions.")
+                    }
+                }
+                profile = updated
                 connecting = false
-                page = hasNode ? .settings : .add
-                nodeDraft = NodeDraft()
-                if hasNode { read() }
-                save()
+                if inSettings {
+                    settingsConnectionSaved = true
+                } else {
+                    page = hasNode ? .settings : .add
+                    nodeDraft = NodeDraft()
+                }
+                if page == .settings && hasNode { read() }
             } catch {
-                issue = error.localizedDescription
+                engine.shutdown()
+                if inSettings { settingsConnectionIssue = error.localizedDescription }
+                else { issue = error.localizedDescription }
                 if testOnly { otherCheck = .failed("Failed") }
             }
         }
@@ -376,7 +426,12 @@ enum ReadPhase { case idle, fetching, waiting, paused, partial, ready }
 
     /// Ignore stale TCP results after a host, port or screen changes.
     func test(_ server: Gateway) {
-        guard let probe = TCPProbe(server: server), checks[server.id] != .testing else { return }
+        guard canNavigate, settingsConnectionActive || page == .connection, connection.servers.contains(server),
+              let probe = TCPProbe(server: server), checks[server.id] != .testing else { return }
+        if settingsConnectionActive {
+            settingsConnectionSaved = false
+            settingsConnectionIssue = ""
+        }
         checks[server.id] = .testing
         let epoch = checkEpoch
         Task {
@@ -452,8 +507,15 @@ enum ReadPhase { case idle, fetching, waiting, paused, partial, ready }
 
     /// Forget local metadata only. This never changes the node.
     func removeNode() {
-        guard panel == .remove, hasNode, !reading, changes.isEmpty else { return }
+        guard panel == .remove, hasNode, !reading, !connecting, changes.isEmpty else { return }
         panel = nil
+        if profile.nodes.count == 1 {
+            guard !settingsConnectionDirty else {
+                issue = "Save or discard the connection changes in Settings before removing the last node."
+                return
+            }
+            endSettingsConnection()
+        }
         forgetTelemetry(for: node.id)
         profile.nodes.remove(at: profile.current)
         profile.current = 0

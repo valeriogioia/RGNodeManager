@@ -34,7 +34,7 @@ struct Shell: View {
                         if m.page == .connection { Connections() } else { AddNode() }
                     }
                 case .settings:
-                    SettingsView()
+                    SettingsView().disabled(m.connecting || m.managingKey)
                 }
             }.frame(maxWidth: .infinity, maxHeight: .infinity)
         }
@@ -76,6 +76,7 @@ struct Shell: View {
 }
 
 struct Header: View {
+    @Environment(\.managerSettings) private var settings
     @Environment(\.managerSize) var size
     @EnvironmentObject var m: Manager
 
@@ -87,47 +88,22 @@ struct Header: View {
                 + Text(" Manager").fontWeight(.medium).foregroundColor(.white))
                 .font(.system(size: 23)).tracking(-0.45)
             Spacer()
-            if !m.profile.identity.isEmpty {
-                if m.hasNode {
-                    Menu {
-                        SavedNodeMenuItems()
-                    } label: {
-                        HStack(spacing: 7) {
-                            Image(systemName: "list.bullet")
-                            Text("Nodes")
-                            Image(systemName: "chevron.down").font(.caption)
-                        }
-                    }
-                    .menuStyle(.button).menuIndicator(.hidden)
-                    .buttonStyle(TapStyle(kind: .link, height: 32))
-                    .disabled(!m.canNavigate)
-                    .help("Open a saved node")
-                }
-                if m.page == .settings {
-                    Action("Connection", "network", .link, 32) { m.openConnection() }
-                        .disabled(!m.canNavigate)
-                        .help("Finish reading and review or discard pending changes before switching connections.")
-                }
-                Divider().frame(height: 18)
+            if !m.profile.identity.isEmpty && m.hasNode {
                 Menu {
-                    Button("Identity & release key…") { m.panel = .identity }
-                    Button("Copy updater address") { m.copy(m.profile.identity) }
-                    Button("Back up identity…") { m.backup() }
-                    if m.profile.releasePublicKey != nil {
-                        Button("Copy release public key") { m.copyReleaseKey() }
-                    }
+                    SavedNodeMenuItems()
                 } label: {
-                    HStack(spacing: 9) {
-                        Image(systemName: "key")
-                        Text("Local identity")
-                        Text(String(m.profile.identity.prefix(4)) + "…" + String(m.profile.identity.suffix(4)))
-                            .font(.system(size: 14, weight: .medium, design: .monospaced)).foregroundStyle(Color.ice)
+                    HStack(spacing: 7) {
+                        Image(systemName: "list.bullet")
+                        Text("Nodes")
                         Image(systemName: "chevron.down").font(.caption)
                     }
-                }.menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
-                    .disabled(m.managingKey)
+                }
+                .menuStyle(.button).menuIndicator(.hidden)
+                .buttonStyle(TapStyle(kind: .link, height: 32))
+                .disabled(!m.canNavigate)
+                .help("Open a saved node")
             }
-            SettingsLink {
+            Button { settings?.show() } label: {
                 Image(systemName: "gearshape").font(.system(size: 17)).foregroundStyle(Color.ice)
                     .frame(width: 26, height: 30).contentShape(Rectangle())
             }
@@ -247,6 +223,7 @@ struct Welcome: View {
 }
 
 struct SetupSidebar: View {
+    @Environment(\.managerSettings) private var settings
     @Environment(\.managerSize) var size
     @EnvironmentObject var m: Manager
 
@@ -254,9 +231,12 @@ struct SetupSidebar: View {
         VStack(alignment: .leading, spacing: 6) {
             Text("SETUP").font(.system(size: 12, weight: .bold)).tracking(1).foregroundStyle(Color.pale)
                 .padding(.leading, 12).padding(.bottom, 8)
-            SideRow(title: "Identity", icon: "key", active: false, done: true) { m.panel = .identity }
+            SideRow(title: "Identity", icon: "key", active: false, done: true) {
+                if m.hasNode { settings?.show(.identity) } else { m.panel = .identity }
+            }
             SideRow(title: "Connection", icon: "network", active: m.page == .connection, done: m.page == .add) {
-                if m.page != .connection { m.openConnection() }
+                if m.hasNode { settings?.show(.connection) }
+                else if m.page != .connection { m.openConnection() }
             }
             SideRow(title: "Add node", icon: "plus.circle", active: m.page == .add) {
                 if m.page == .connection {
@@ -278,6 +258,7 @@ struct SetupSidebar: View {
 }
 
 struct AddNode: View {
+    @Environment(\.managerSettings) private var settings
     @EnvironmentObject var m: Manager
     private var valid: Bool { m.nodeDraft.isValid(updater: m.profile.identity) }
 
@@ -303,7 +284,9 @@ struct AddNode: View {
                             Action("Copy public key", "doc.on.doc", .link, 32) { m.copyReleaseKey() }
                         }
                     } else {
-                        Action("Set up a release key…", "key", .link, 30) { m.panel = .identity }
+                        Action("Set up a release key…", "key", .link, 30) {
+                            if m.hasNode { settings?.show(.identity) } else { m.panel = .identity }
+                        }
                     }
                     Note("In Firmware updates (LXMF), enable updates and set Updater 1 and a trusted Release key. Keep any existing trusted entries.")
                 }.padding(.vertical, 12)
@@ -318,6 +301,6 @@ struct AddNode: View {
                     m.add()
                 }.disabled(!valid).keyboardShortcut(.defaultAction)
             }.padding(.top, 16)
-        }.disabled(m.connecting).padding(.horizontal, 30).padding(.vertical, 24)
+        }.disabled(m.connecting || m.managingKey).padding(.horizontal, 30).padding(.vertical, 24)
     }
 }
