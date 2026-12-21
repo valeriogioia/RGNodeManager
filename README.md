@@ -96,13 +96,23 @@ The first connection can take several minutes. The app requests the visible sect
 
 ## Check telemetry
 
-Open **Telemetry (LXMF) → Setup**. To authorize this Mac, choose **Allow this Mac**. Manager prepares the settings for the first available requester slot. Check **Review changes** before sending. The node will restart if you apply these settings. If you prefer to set it up on the board, enable **Telemetry** and enter Manager’s LXMF address in a free **Requester** slot. Updater permission is separate. See [RGNode’s telemetry guide](https://github.com/lucamartinetti/RGNode/blob/v2.0.7/TELEMETRY.md#setting-it-up).
+Open **Telemetry (LXMF) → Setup**. To authorize this Mac, choose **Allow this Mac**. Manager prepares the settings for the first available requester slot. Check **Review changes** before sending. The node will restart if you apply these settings. If you prefer to set it up on the board, enable **Telemetry** and enter Manager’s LXMF address in a free **Requester** slot. Updater permission is separate. See [RGNode’s telemetry guide](https://github.com/lucamartinetti/RGNode/blob/b124399249d67c9715b2e389f22caac7bb2e7f6f/TELEMETRY.md#setting-it-up).
 
-Choose **Read via LXMF** for one reading. The node can take up to two minutes to reply once the request is sent. **Overview** shows the last reply time, battery, connections and node status. **Radio & traffic** shows LoRa signal quality, channel activity and packet counts. Missing measurements appear as dashes.
+Choose **Read via LXMF** for one reading. The node can take up to two minutes to reply once the request is sent. Each reading belongs to the selected node. The [RGNode 2.0.10 telemetry fields](https://github.com/lucamartinetti/RGNode/blob/b124399249d67c9715b2e389f22caac7bb2e7f6f/TELEMETRY.md#the-values) add detail to three tabs.
+
+- **Overview** shows battery, connections, node status and the route the reply took. A direct neighbour appears as **Direct**. During a firmware transfer, the latest reply can also show the blocks stored and the pieces received for the current block.
+- **Radio & traffic** shows LoRa signal quality and interface traffic. Scroll down to **Radio health** to compare hourly CRC errors and waits for a busy channel.
+- **Network** shows announcements, packets and routing activity. Select a counter to graph it. Use **Since restart** for the latest cumulative count, or choose the last hour, six hours or day to see the increase. **View history** opens the selected counter.
+
+Some firmware versions omit fields. A node may also alternate radio and network counters between replies. A dash means a value is unavailable. Period totals need comparable readings near both ends of the interval. A restart can leave a gap.
 
 **Auto-read** starts off. Choose an interval for each authorized node to collect readings while Manager is open and idle. Manager pauses polling during settings reads, unsaved edits and firmware updates. **History** keeps the last 2,880 attempts per node on this Mac. A missing reply leaves a gap in the chart. **Export CSV** saves all available readings for the selected node. Removing a node also removes its local history.
 
-![Telemetry overview with example readings and a gap in the battery graph](docs/screenshots/Telemetry.png)
+| [Overview](docs/screenshots/Telemetry.png) · [Reply route and firmware](docs/screenshots/TelemetryRoute.png) | [Radio health](docs/screenshots/TelemetryRadio.png) · [Counter history](docs/screenshots/TelemetryHistory.png) |
+| --- | --- |
+| [![Telemetry overview with example readings and a gap in the battery graph](docs/screenshots/Telemetry.png)](docs/screenshots/Telemetry.png) | [![Hourly radio errors and waits for a busy channel](docs/screenshots/TelemetryRadio.png)](docs/screenshots/TelemetryRadio.png) |
+
+[![Network activity and routing counters](docs/screenshots/TelemetryNetwork.png)](docs/screenshots/TelemetryNetwork.png)
 
 ## Update the firmware on your node
 

@@ -258,8 +258,10 @@ class Peer:
             return
         match message.fields:
             case {0x09: [{0x01: [float(since), False]}]} if len(message.fields) == 1 and 0 <= message.timestamp - since < 1:
-                sensors = {1: int(message.timestamp), 4: [83, False, None],
-                           255: [["rgnode", [{3: 3980, 4: 513, 11: -17, 48: 0x020007}, None]]]}
+                counters = {n: 100 + n for n in range(59, 72)}
+                values = {3: 3980, 4: 513, 11: -17, 44: 3, 48: 0x02000A, 50: 1, 51: 0, 52: 3,
+                          53: 12, 54: 0, 55: 1, 56: 128, 57: 200, 58: 6, **counters}
+                sensors = {1: int(message.timestamp), 4: [83, False, None], 255: [["rgnode", [values, None]]]}
                 self.reply(message, {0x02: umsgpack.packb(sensors)})
                 return
         if message.fields.get(0xFB) != b"rgfw":
@@ -424,7 +426,11 @@ class LoopbackTests(unittest.TestCase):
 
         sample = self.request("telemetry", node=address)
         self.assertEqual([event["step"] for event in sample if "step" in event], [1])
-        self.assertEqual(sample[-1]["telemetry"], {"3": 3980, "4": 513, "11": -17, "48": 0x020007})
+        self.assertEqual(sample[-1]["telemetry"], {
+            "3": 3980, "4": 513, "11": -17, "44": 3, "48": 0x02000A,
+            "50": 1, "51": 0, "52": 3, "53": 12, "54": 0, "55": 1, "56": 128, "57": 200, "58": 6,
+            **{str(n): 100 + n for n in range(59, 72)},
+        })
         self.assertEqual(sample[-1]["batteryPercent"], 83)
         self.assertGreater(sample[-1]["duration"], 0)
         pages = self.request("read", node=address, keys=["name", "wifi"])

@@ -83,7 +83,7 @@ private struct Snapshot: View {
     }
 }
 
-private struct StatusField: View {
+struct StatusField: View {
     let title: String
     let value: String
     var icon: String = ""
@@ -104,6 +104,7 @@ struct TelemetryOverview: View {
     let samples: [TelemetrySample]
     let airtimeLimit: Double?
     let showHistory: () -> Void
+    let showCounter: (TelemetryCounter) -> Void
     @Environment(\.managerSize) private var size
 
     var body: some View {
@@ -114,6 +115,7 @@ struct TelemetryOverview: View {
                     TelemetryChart(samples: samples, overview: true)
                     connections(sample).frame(width: min(314, size.width * 0.25))
                 }
+                TelemetryRoute(sample: sample, showHistory: showCounter)
                 nodeStatus(sample)
             }
         }
@@ -188,6 +190,20 @@ struct TelemetryOverview: View {
     }
 }
 
+/// Use the same bounded track for channel measurements and signed firmware progress.
+struct TelemetryMeter: View {
+    let fraction: Double
+    let tint: Color
+
+    var body: some View {
+        GeometryReader { geo in
+            Capsule().fill(Color(rgb: 0x323854)).overlay(alignment: .leading) {
+                Capsule().fill(tint).frame(width: geo.size.width * min(1, max(0, fraction)))
+            }
+        }.frame(height: 9).accessibilityHidden(true)
+    }
+}
+
 private struct ActivityMeter: View {
     let measure: TelemetryMeasure
     let sample: TelemetrySample
@@ -215,11 +231,7 @@ private struct ActivityMeter: View {
                 Text(measure.text(in: sample)).font(.system(size: 19, weight: .semibold)).monospacedDigit()
                     .foregroundStyle(tint)
             }.lineLimit(1).minimumScaleFactor(0.82)
-            GeometryReader { geo in
-                Capsule().fill(Color(rgb: 0x323854)).overlay(alignment: .leading) {
-                    Capsule().fill(tint).frame(width: geo.size.width * min(1, max(0, (percent ?? 0) / scale)))
-                }
-            }.frame(height: 9)
+            TelemetryMeter(fraction: (percent ?? 0) / scale, tint: tint)
             Text(legend).foregroundStyle(TelemetryPalette.soft).font(.system(size: 14))
                 .fixedSize(horizontal: false, vertical: true)
         }.accessibilityElement(children: .combine)
@@ -229,6 +241,7 @@ private struct ActivityMeter: View {
 struct TelemetryTraffic: View {
     let samples: [TelemetrySample]
     let airtimeLimit: Double?
+    let showHistory: (TelemetryCounter) -> Void
 
     var body: some View {
         if let sample = samples.last(where: { $0.failure == nil }) {
@@ -236,6 +249,7 @@ struct TelemetryTraffic: View {
                 Snapshot(sample: sample, radio: true)
                 activity(sample)
                 interfaces(sample)
+                TelemetryRadioHealth(samples: samples, sample: sample, showHistory: showHistory)
             }
         }
     }
@@ -336,11 +350,12 @@ extension View {
 
 struct TelemetryHistory: View {
     let samples: [TelemetrySample]
+    var counter: TelemetryCounter?
     @State private var exportFailed = false
 
     var body: some View {
         VStack(spacing: 14) {
-            TelemetryChart(samples: samples)
+            TelemetryChart(samples: samples, counter: counter)
             VStack(alignment: .leading, spacing: 7) {
                 HStack {
                     Text("Recent readings").font(.system(size: 19, weight: .semibold)).accessibilityAddTraits(.isHeader)

@@ -13,6 +13,11 @@ import telemetry
 TELEMETRY = {
     "request": bytes.fromhex("810991810192cb41d954fc40200000c2"),
     "reply": bytes.fromhex("8301ce6553f100049358c3c0ccff9192a672676e6f646592de000602ce0001e24003cd0fd204cd03210bef30ce0002000731ceffffffffc0"),
+    "extended": bytes.fromhex(
+        "8201ce6553f100ccff9192a672676e6f646592de0018320233ceabcd1234340335cdffff3603370130ce000200"
+        "0a2c0338cc8239cd02003a10462847ceffffffff3bce000157c03ccd0fa03d3a3e053fcd04b040ccde41cd0352"
+        "4263431444ce0001e2404521c0"
+    ),
 }
 TIMESTAMP = 1_700_000_000.5
 
@@ -36,9 +41,53 @@ class TelemetryTests(unittest.TestCase):
             "batteryPercent": 88.0,
         })
 
+    def test_extended_wire_vector(self):
+        """Decode route details, firmware progress and both counter groups in one map16."""
+        self.assertEqual(telemetry.decode(TELEMETRY["extended"]), {"telemetry": {
+            "50": 2, "51": 0xABCD1234, "52": 3, "53": 65535, "54": 3, "55": 1,
+            "48": 0x02000A, "44": 3, "56": 130, "57": 512, "58": 16,
+            "70": 40, "71": 0xFFFFFFFF,
+            "59": 88000, "60": 4000, "61": 58, "62": 5, "63": 1200, "64": 222,
+            "65": 850, "66": 99, "67": 20, "68": 123456, "69": 33,
+        }})
+
+    def test_extended_bounds(self):
+        """Drop a bad field alone, preserving direct hops and unsigned 32-bit counters."""
+        limits = {
+            50: (0, 255), 52: (1, 4), 53: (0, 65535),
+            56: (0, 512), 57: (1, 512), 58: (0, 16),
+        }
+        for number in range(50, 72):
+            low, high = limits.get(number, (0, 0xFFFFFFFF))
+            for value in (low, high):
+                with self.subTest(number=number, value=value):
+                    self.assertEqual(telemetry.decode(sample({number: value})), {"telemetry": {str(number): value}})
+            for invalid in (low - 1, high + 1, True, 1.0, "1", None):
+                with self.subTest(number=number, invalid=invalid):
+                    result = telemetry.decode(sample({2: 90, number: invalid}))
+                    self.assertEqual(result, {"telemetry": {"2": 90}})
+
+    def test_partial_counter_groups(self):
+        """A link may report only its side. A missing group must never turn into zeroes."""
+        for fields in ({52: 4, 59: 1, 69: 0}, {50: 1, 51: 0, 70: 4, 71: 9}):
+            result = telemetry.decode(sample(fields | {72: 1, 240: 0}))
+            self.assertEqual(result, {"telemetry": {str(k): v for k, v in fields.items()}})
+        self.assertIsNone(telemetry.decode(sample({72: 0, 255: 123})))
+
+    def test_payload_limit(self):
+        """Accept exactly 284 bytes and reject a well-formed sample one byte larger."""
+        def padded(size):
+            """Pad an unknown extension while keeping the same MessagePack bin8 header."""
+            return sample({51: 0, 72: bytes(size)})
+
+        padding = 284 - len(padded(0))
+        self.assertEqual(len(padded(padding)), 284)
+        self.assertEqual(telemetry.decode(padded(padding)), {"telemetry": {"51": 0}})
+        self.assertIsNone(telemetry.decode(padded(padding + 1)))
+
     def test_optional_values(self):
         """Accept legacy firmware and skip unknown IDs, confusing key types and invalid numbers."""
-        metrics = {42: 0x0102, 1: True, 2: 1.5, 3: "3300", 8: 1 << 63, 9.0: -130, 50: 100, "10": 3}
+        metrics = {42: 0x0102, 1: True, 2: 1.5, 3: "3300", 8: 1 << 63, 9.0: -130, 72: 100, "10": 3}
         self.assertEqual(telemetry.decode(sample(metrics, "rtnode")), {"telemetry": {"42": 258}})
         self.assertEqual(telemetry.decode(sample({2: 0}, battery=[34.5]))["batteryPercent"], 34.5)
         for battery in (42, [], [True], [-1], [101], [float("nan")], [float("inf")]):
@@ -126,6 +175,19 @@ class TransactionTests(unittest.TestCase):
         self.assertIsNone(self.session.pending_telemetry)
         self.deliver()
         self.assertFalse(self.session.replies)
+
+    def test_extended_reply(self):
+        """Ignore an invalid route-only payload, then relay all valid fields in the same request."""
+        def replies():
+            """Deliver a bad side followed by a complete modern sample."""
+            self.deliver(fields={2: sample({52: 0})})
+            self.advance(0.25)
+            self.deliver(fields={2: TELEMETRY["extended"]})
+
+        self.send.side_effect = replies
+        expected = telemetry.decode(TELEMETRY["extended"])
+        self.assertEqual(self.request(), dict(expected, event="done", duration=0.25))
+        self.send.assert_called_once()
 
     def test_rate_limit_per_destination(self):
         """Reject a premature repeat without sending and allow another node immediately."""

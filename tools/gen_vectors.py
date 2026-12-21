@@ -75,7 +75,32 @@ def telemetry_vectors() -> dict[str, bytes]:
         + b"\x31\xce" + pack(">I", 0xFFFFFFFF)
         + b"\xc0"
     )
-    return {"request": fields, "reply": sensors}
+
+    def unsigned(value):
+        """Use the shortest MessagePack encoding for a nonnegative firmware metric."""
+        if value <= 0x7F:
+            return pack(">B", value)
+        if value <= 0xFF:
+            return b"\xcc" + pack(">B", value)
+        if value <= 0xFFFF:
+            return b"\xcd" + pack(">H", value)
+        return b"\xce" + pack(">I", value)
+
+    # RGNode 2.0.10 can send both counter groups after the route and update progress.
+    metrics = {
+        50: 2, 51: 0xABCD1234, 52: 3, 53: 65535, 54: 3, 55: 1,
+        48: 0x02000A, 44: 3, 56: 130, 57: 512, 58: 16,
+        70: 40, 71: 0xFFFFFFFF,
+        59: 88000, 60: 4000, 61: 58, 62: 5, 63: 1200, 64: 222, 65: 850,
+        66: 99, 67: 20, 68: 123456, 69: 33,
+    }
+    extended = (
+        b"\x82\x01\xce" + pack(">I", int(timestamp))
+        + b"\xcc\xff\x91\x92\xa6rgnode\x92\xde" + pack(">H", len(metrics))
+        + b"".join(unsigned(key) + unsigned(value) for key, value in metrics.items())
+        + b"\xc0"
+    )
+    return {"request": fields, "reply": sensors, "extended": extended}
 
 
 if __name__ == "__main__":

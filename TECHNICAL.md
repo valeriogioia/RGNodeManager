@@ -126,7 +126,18 @@ The profile is in `~/Library/Application Support/RGNode Manager/profile.json`. T
 
 The `telemetry` command takes a saved node's LXMF destination. After discovery, the engine sends a single signed Sideband telemetry request over an opportunistic packet. It reports step 1 on transmission, waits up to 120 seconds and never retries a request automatically. Both endpoints must have a return route. Manager enforces a one-minute cooldown independently for each node. A later scheduled poll starts a separate request.
 
-The bridge accepts a signed reply for the current requester and node inside the active time window. It checks the packed object length, sensor and metric types. The result includes `duration` in seconds, optional `batteryPercent` and `telemetry`, a dictionary of decimal metric IDs and integer values. See the [firmware metric table](https://github.com/lucamartinetti/RGNode/blob/v2.0.7/TELEMETRY.md#the-values) for units. Connection status uses the flags in metric 4. Missing sensors stay absent.
+The bridge accepts a signed reply for the current requester and node inside the active time window. It checks the packed object length, sensor and metric types. The result includes `duration` in seconds, optional `batteryPercent` and `telemetry`, a dictionary of decimal metric IDs and integer values. See the [firmware metric table](https://github.com/lucamartinetti/RGNode/blob/b124399249d67c9715b2e389f22caac7bb2e7f6f/TELEMETRY.md#the-values) for units. Connection status uses the flags in metric 4. Missing sensors stay absent.
+
+The decoder accepts IDs 1–71 in the existing 284-byte payload. It skips unrecognized or invalid fields. The Swift archive checks the numeric ranges again. The synthetic `TELEMETRY["extended"]` vector exercises all 22 new fields. Earlier archives require no migration. CSV files preserve the raw value of each reported field, including the numeric next-hop prefix and announce age in minutes.
+
+| IDs | Meaning in a signed reply |
+| --- | --- |
+| 50–55 | Return hops, next-hop prefix (zero means direct), outgoing interface, announce age, unacknowledged replies and route doubts. A link can report just its interface. |
+| 56–58 | Stored blocks, total blocks and pieces in the current block. Display only while metric 44 is 3. Only completed blocks contribute to the percentage. A block can contain fewer than 16 pieces. |
+| 59–69 | Announcement, path request, routing and packet counters. |
+| 70–71 | LoRa CRC errors on supported radios and waits for a busy channel. |
+
+`CounterHistory` ends each period at the latest successful reply. It looks for the nearest measurement at each hour boundary, allowing two minutes or half a polling interval, whichever is longer, up to ten minutes. A time reversal, lower counter or uptime indicating a restart splits the series. Only comparable endpoints contribute to a difference. For example, two readings six hours apart can establish a six-hour change while leaving every hourly point empty. The hourly plot under **Since restart** covers the most recent day. History plots the original cumulative readings and preserves gaps.
 
 Each saved node has an optional interval and timestamps in the profile. The scheduler checks for the oldest due node every 15 seconds on the settings screen and shares the same single-request gate as manual reads. It skips busy sessions and nodes without known requester access. The adjacent `Telemetry` directory holds at most 2,880 results per updater and node in separate JSON files. Failed attempts have no measurements. CSV exports use UTC timestamps and include both scaled chart columns and raw metrics.
 

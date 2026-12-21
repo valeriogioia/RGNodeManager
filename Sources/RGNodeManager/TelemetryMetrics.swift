@@ -161,13 +161,22 @@ struct TelemetrySeries {
     var missed = 0
     var unavailable = 0
 
+    /// Start a series with a fixed domain for hourly counter changes.
+    init(domain: ClosedRange<Date>) {
+        self.domain = domain
+    }
+
     /// Allow some schedule jitter. Use an hour as a reference between two unscheduled reads.
-    init(samples: [TelemetrySample], measure: TelemetryMeasure, window: TelemetryWindow, now: Date) {
+    init(samples: [TelemetrySample], measure: TelemetryMeasure, window: TelemetryWindow, now: Date,
+         counter: TelemetryCounter? = nil) {
         domain = window.domain(for: samples, now: now)
         var previous: TelemetrySample?
         var segment = 0
         for sample in samples where domain.contains(sample.date) {
-            guard let value = measure.value(in: sample) else {
+            let reading: Double?
+            if let counter { reading = counter.value(in: sample).map(Double.init) }
+            else { reading = measure.value(in: sample) }
+            guard let value = reading else {
                 if sample.failure != nil { missed += 1 } else { unavailable += 1 }
                 previous = nil
                 segment += 1
@@ -175,7 +184,8 @@ struct TelemetrySeries {
             }
             if let previous {
                 let interval = sample.interval ?? previous.interval ?? 3600
-                if sample.date.timeIntervalSince(previous.date) > Double(interval) * 1.5 { segment += 1 }
+                let reset = counter != nil && (sample.startsNewRun(after: previous) || value < (points.last?.value ?? 0))
+                if reset || sample.date.timeIntervalSince(previous.date) > Double(interval) * 1.5 { segment += 1 }
             }
             points.append(Point(id: sample.id, date: sample.date, value: value, segment: segment))
             previous = sample
