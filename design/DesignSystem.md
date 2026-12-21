@@ -65,6 +65,15 @@ Use an indeterminate indicator for discovery. Use counts or measured progress on
 
 Keep **Sending changes → Waiting for node → Checking settings → Confirming settings** visible as distinct stages. A disconnect during restart may be expected. Show **Settings confirmed** only after confirmation. If the result is unknown, show **Changes unconfirmed** and a way to read again.
 
+### Telemetry charts and counters
+
+The [battery chart](../docs/screenshots/Telemetry.png) shows an instantaneous reading. A cumulative count needs a different treatment. For example, five CRC errors followed by five more readings of the same count represent no additional errors. Use [TelemetryPlot](../Sources/RGNodeManager/TelemetryChart.swift) for both forms. In [Radio health](../docs/screenshots/TelemetryRadio.png), draw an amber bar for each measured hourly error count and a point for zero. Leave an unmeasured hour empty. The adjacent line shows how often a queued frame found the channel busy.
+
+- [Reply route and firmware](../docs/screenshots/TelemetryRoute.png) belong to the same reply as the overview. Show the next-hop prefix in eight monospaced digits or **Direct** when the reported value is zero. Use the same `TelemetryMeter` as channel activity when a block total is known.
+- [Network activity](../docs/screenshots/TelemetryNetwork.png) uses the selected period for both lists. A chart showing hourly changes must state its range when the accompanying number is a total since restart.
+- [Counter history](../docs/screenshots/TelemetryHistory.png) keeps each received value in its original time position. Split the line at a reset or a missing measurement. Keep the last successful sample visible after a [timeout](examples/TelemetryPartial.png).
+- Keep menu choices, timestamps and counts legible at the minimum window width. Use text labels and accessible values for marks, units and missing states.
+
 ## Visual roles
 
 Use the [named SwiftUI colors](../Sources/RGNodeManager/Kit.swift) in app code. The values below support comparison with design files. The app uses one dark appearance.

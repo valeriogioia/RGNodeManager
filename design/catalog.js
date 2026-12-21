@@ -16,7 +16,7 @@ const groups = [
         ["add", "Add node", "plus", "friendly name telemetry address NodeDetailsFields"],
         ["radio", "Node settings", "radio", "LoRa editor fields TX Power draft"],
         ["review", "Review changes", "review", "send trial PanelView"],
-        ["telemetry", "Telemetry", "chart", "History chart CSV overview readings"],
+        ["telemetry", "Telemetry", "chart", "History chart CSV overview readings reply route network radio CRC firmware transfer"],
         ["firmware", "Firmware update", "download", "install firmware board"],
         ["settings", "App Settings", "settings", "General updater auto download Local identity Connection Reticulum TCP storage release key"],
     ]],
@@ -87,7 +87,7 @@ const screens = {
     add: ["Add node", "Add", 1280, "NodeDetails", "Ask only for Telemetry Address (LXMF) and an optional friendly name.", "The name lives on the Mac. The board may supply a name after a read. Keep storage for the shared identity distinct from this node’s address.", "NodeDetailsFields · Entry · IconTap", "radio"],
     radio: ["Node settings", "LoRa", 1280, "Editor", "Show the selected node, the freshness of the values and the unsent draft together.", "Use the settings schema to build rows. Keep the byte count and Review changes reachable while the form scrolls. Allow a retry to fill in missing values without losing edits.", "SettingsView · BlockView · EditorField", "review"],
     review: ["Review changes", "Review", 520, "Editor", "Let the user verify the destination and each change before sending.", "Show the old and proposed values with a direction arrow. Describe secret changes with words such as “Updated”. Explain the restart and keep the return path to editing.", "PanelView · AddressRow · Action", "states"],
-    telemetry: ["Telemetry", "Telemetry", 1280, "TelemetryPanel", "Keep the last successful sample visible while waiting for the next reply.", "Pair readings with units and time. Leave gaps for unavailable measurements. Keep Overview, Radio & traffic, History and Setup scoped to the current node.", "TelemetryPanel · TelemetryChart", "firmware"],
+    telemetry: ["Telemetry", "Telemetry", 1280, "TelemetryPanel", "Keep the last successful sample visible while waiting for the next reply.", "Pair readings with units and time. Leave gaps for unavailable measurements. Keep Overview, Radio & traffic, Network, History and Setup scoped to the current node.", "TelemetryPanel · TelemetryPlot · TelemetryMeter", "firmware"],
     firmware: ["Firmware update", "Firmware", 520, "FirmwarePanel", "Confirm the target board and image before starting a firmware transfer.", "Use separate checking, installation, restart and verification states. Preserve stop and quit protections for active work. App updates have their own confirmation.", "FirmwarePanel · PanelView", "settings"],
 };
 const colors = [
@@ -228,6 +228,21 @@ function states() {
         ]) + '<div class="links">' + sources("Model") + sources("Editor") + reference("status") + '</div>';
 }
 
+/** Compare a point reading with the native counter views and the partial reply state. */
+function telemetryExamples() {
+    const examples = [
+        ["TelemetryRoute", "Reply route and firmware", "Use the latest reply. Show stored blocks only when a transfer is reported."],
+        ["TelemetryNetwork", "Network activity", "Compare the selected counter with both lists over the same period."],
+        ["TelemetryRadio", "Radio health", "Bars show hourly CRC errors. A point at zero distinguishes a quiet hour from a gap."],
+        ["TelemetryHistory", "Counter history", "Keep each cumulative reading and break the line when a counter resets."],
+    ];
+    return '<section><div class="bar"><h2>Telemetry examples</h2>' + sources("TelemetryActivity") +
+        sources("TelemetryChart") + '</div>' + examples.map(([file, label, note]) =>
+            '<figure class="specimen">' + picture("../docs/screenshots/" + file, note, label, 1280, "preview") +
+            '<figcaption class="caption">' + label + ' · ' + note + '</figcaption></figure>').join("") +
+        picture("examples/TelemetryPartial", "Timeout after a partial reply", "Partial telemetry", 940, "preview") + '</section>';
+}
+
 /** Use existing product screenshots as workflow references. Original design boards remain untouched. */
 function screen(id) {
     const [title, file, width, source, lead, notes, names, next] = screens[id];
@@ -238,6 +253,7 @@ function screen(id) {
         '<div><div class="meta">Interaction</div><p>' + notes + '</p><h3>SwiftUI</h3><p>' + names + '</p>' +
         '<div class="links">' + sources(source) + (original ? '<a href="' + original + '.png">Original board ↗</a>' : "") +
         reference(next) + '</div></div></div>' +
+        (id === "telemetry" ? telemetryExamples() : "") +
         '<p class="space">Use the screen for the flow and the <a href="#design-system">native component examples</a> for control states. The gear opens <a href="#settings">App Settings</a>.</p>';
 }
 
