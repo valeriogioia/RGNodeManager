@@ -3,11 +3,15 @@ the MIT License in LICENSE. It communicates with RGNode over the documented
 settings protocol. RGNode firmware is not included.
 
 The packaged application includes components distributed under their own
-terms. See the Licenses directory in the application resources for notices.
+terms. Keep LICENSE, NOTICE, THIRD_PARTY_NOTICES.txt and the Licenses
+directory in Contents/Resources when redistributing the application.
+Open About RGNode Manager and choose Third-party licenses to read them.
 
 Reticulum and LXMF by Mark Qvist use the Reticulum License. Read both
-licenses before use or redistribution, including the restrictions on systems
-intended to harm people and on AI or machine learning training datasets.
+licenses before use or redistribution. They restrict use in systems capable
+of intentionally harming people and use connected with creating training
+datasets or contributing to the training or development of AI, machine
+learning or language models.
 
 https://github.com/markqvist/Reticulum
 https://github.com/markqvist/LXMF

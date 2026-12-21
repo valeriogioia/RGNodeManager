@@ -24,6 +24,24 @@ swift test
 
 `tools/gen_vectors.py` prints the deterministic `SAMPLE` fixture for `Engine/test_protocol.py`. It uses synthetic counters and independent byte layouts. For a protocol change, compare the generated frames with the [RGNode wire specification](https://github.com/lucamartinetti/RGNode/blob/main/FIRMWARE_UPDATE.md) and update the fixture. The Python integration suite starts isolated Reticulum processes on loopback with fresh keys. Only the test peers reduce the work factor of their announces. Physical radio behavior, propagation delays, Keychain prompts and firmware rollback on an actual device require separate checks.
 
+## Third-party licenses
+
+`tools/build.sh` runs `tools/notices.py` against the frozen helper before signing. It checks the Python and dependency versions, the frozen import list, native libraries and the Rust and OpenSSL inventories supplied by the cryptography wheel. The About window reads each document in `Contents/Resources/Licenses`. The combined copy is `Contents/Resources/THIRD_PARTY_NOTICES.txt`. Verification compares the extracted copies against the reviewed texts, including the app's own LICENSE and NOTICE.
+
+After changing dependencies, review their licenses and any newly bundled source, data or native code before updating `tools/notices.sha256`. The fingerprints detect changes to reviewed inputs. They cannot establish the license of new code automatically.
+
+- For Reticulum, compare the headers of the frozen modules under `RNS/vendor`, `RNS/Cryptography` and `RNS/Interfaces` with `tools/licenses/Reticulum-components.txt`. Include the complete ConfigObj BSD conditions and i2plib's MIT terms.
+- For Python, match the packaged extensions to `build_info.extensions` in the matching standalone distribution’s full archive. Review the referenced files under `python/licenses`, the CPython acknowledgements in `Doc/license.rst` and the licenses for embedded sources. Check the actual Expat version in the standalone build.
+- For cryptography, review both CycloneDX files in the wheel’s `.dist-info/sboms`. Check the SHA-256 hashes of the corresponding crate and OpenSSL archives before collecting their licenses. Preserve required notices and exceptions. For dual-licensed crates the selected license is recorded in `Rust-components.txt`.
+
+Use the fresh runtime left by the build in `.build/runtime` to print the proposed record. Review the differences and update the tracked record only after checking the texts. Run the full build and verification again.
+
+```sh
+.build/venv/bin/python tools/notices.py --print-hashes .build/runtime > .build/notices.sha256
+diff -u tools/notices.sha256 .build/notices.sha256
+.build/venv/bin/python tools/notices.py --verify "dist/RGNode Manager.app/Contents/Resources"
+```
+
 ## Signing for distribution
 
 Local builds use ad hoc signing. For distribution outside the Mac App Store, use a [Developer ID Application certificate](https://developer.apple.com/developer-id/) and its private key in the signing Mac's Keychain. In Xcode, use **Settings → Accounts → Manage Certificates** for the appropriate Apple Developer Program team. Run `security find-identity -v -p codesigning` to find the certificate. Set `SIGN_IDENTITY` to the exact certificate name or its SHA-1 fingerprint for the build.

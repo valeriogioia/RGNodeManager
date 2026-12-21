@@ -9,6 +9,7 @@ radio="$app/Contents/Resources/Radio"
 codesign --verify --deep --strict "$app"
 codesign --verify --strict "$radio/Radio"
 plutil -lint "$app/Contents/Info.plist"
+.build/venv/bin/python tools/notices.py --verify "$app/Contents/Resources"
 .build/venv/bin/python - "$app" <<'PY'
 """Reject binaries requiring a newer OS or libraries outside the system and bundle."""
 import plistlib

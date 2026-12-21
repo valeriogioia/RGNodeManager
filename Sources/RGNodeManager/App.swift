@@ -32,6 +32,7 @@ import SwiftUI
 
 @main struct ManagerApp: App {
     @NSApplicationDelegateAdaptor(ManagerDelegate.self) private var delegate
+    @Environment(\.openWindow) private var openWindow
     @StateObject private var model = Manager(file: Manager.location)
     var body: some Scene {
         Window("RGNode Manager", id: "main") {
@@ -47,6 +48,9 @@ import SwiftUI
         .defaultSize(width: 1120, height: 710)
         .windowResizability(.contentMinSize)
         .commands {
+            CommandGroup(replacing: .appInfo) {
+                Button("About RGNode Manager") { openWindow(id: "about") }
+            }
             CommandMenu("Node") {
                 Button("Reticulum Connection…") { model.openConnection() }.keyboardShortcut(",")
                     .disabled(!model.canNavigate || model.page == .connection)
@@ -62,5 +66,11 @@ import SwiftUI
                     .disabled(!model.canNavigate || model.page != .settings)
             }
         }
+
+        Window("About RGNode Manager", id: "about") {
+            AboutManager().preferredColorScheme(.dark)
+        }
+        .defaultSize(width: 650, height: 480)
+        .windowResizability(.contentMinSize)
     }
 }

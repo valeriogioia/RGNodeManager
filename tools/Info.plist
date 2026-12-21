@@ -12,5 +12,5 @@
     <key>LSMinimumSystemVersion</key><string>14.0</string>
     <key>NSHighResolutionCapable</key><true/>
     <key>NSLocalNetworkUsageDescription</key><string>Connect to the Reticulum servers you select to manage your RGNode.</string>
-    <key>NSHumanReadableCopyright</key><string>Copyright © 2026 Valerio Gioia. MIT License.</string>
+    <key>NSHumanReadableCopyright</key><string>Copyright © 2026 Valerio Gioia. Original code licensed under MIT.</string>
 </dict></plist>

@@ -80,4 +80,6 @@ With Xcode and Swift 6 installed, run `tools/build.sh`. Find the self-contained 
 
 ## License
 
-RGNode Manager is distributed under the [MIT License](LICENSE). The app includes third-party components under their own terms, including the [Reticulum](tools/licenses/Reticulum.txt) and [LXMF](tools/licenses/LXMF.txt) licenses. See [NOTICE](NOTICE) before redistribution. RGNode firmware is a separate project.
+The [MIT License](LICENSE) covers RGNode Manager’s original code. The macOS app includes third-party components under their own licenses. [Reticulum](tools/licenses/Reticulum.txt) and [LXMF](tools/licenses/LXMF.txt) have additional use restrictions. RGNode firmware runs separately on your board.
+
+Open **RGNode Manager → About RGNode Manager → Third-party licenses** to read the included notices offline. See [NOTICE](NOTICE) before redistributing the app.

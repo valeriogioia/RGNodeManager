@@ -44,9 +44,8 @@ mkdir -p "$resources" "$bundle/Contents/MacOS"
 cp "$binary" "$bundle/Contents/MacOS/"
 cp tools/Info.plist "$bundle/Contents/"
 cp Art/Mast.png .build/Icon.icns LICENSE NOTICE "$resources/"
-ditto tools/licenses "$resources/Licenses"
-"$python" tools/notices.py "$resources/Licenses"
 ditto .build/runtime/Radio "$resources/Radio"
+"$python" tools/notices.py "$resources"
 # Sign nested code before sealing its enclosing bundle.
 signing=(--force --sign -)
 if [[ -n "${SIGN_IDENTITY:-}" ]]; then
