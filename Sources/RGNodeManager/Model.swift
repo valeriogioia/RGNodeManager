@@ -31,6 +31,7 @@ enum ReadPhase { case idle, fetching, waiting, paused, partial, ready }
     @Published var unsupported = Set<String>()
     @Published var progressStep = 0
     @Published var connecting = false
+    @Published var managingKey = false
     @Published var cancelling = false
     @Published var statusText = ""
     @Published var notice = ""
@@ -84,7 +85,7 @@ enum ReadPhase { case idle, fetching, waiting, paused, partial, ready }
     var node: Device { hasNode ? profile.nodes[profile.current] : Device(id: "") }
     var reading: Bool { phase == .fetching || phase == .waiting }
     var editingLink: Bool { profile.configured && hasNode }
-    var canNavigate: Bool { identity != nil && panel == nil && !connecting && changes.isEmpty && !reading }
+    var canNavigate: Bool { identity != nil && panel == nil && !managingKey && !connecting && changes.isEmpty && !reading }
     var modified: [Field] { fields.filter { changes[$0.id] != nil } }
     var totalBytes: Int { modified.reduce(0) { $0 + $1.size(changes[$1.id] ?? "") } }
     var readyToSend: Bool {
@@ -136,7 +137,7 @@ enum ReadPhase { case idle, fetching, waiting, paused, partial, ready }
         issue = ""
         discardImport()
         connection = profile.link
-        page = !profile.configured ? .connection : (hasNode ? .settings : .add)
+        page = !profile.configured ? .welcome : (hasNode ? .settings : .add)
         if persist { save() }
         if page == .settings { read() }
     }
@@ -169,6 +170,21 @@ enum ReadPhase { case idle, fetching, waiting, paused, partial, ready }
     func exportIdentity(password: String) throws -> Data {
         guard let identity else { throw VaultError.missing }
         return try Backup.seal(identity, password: password)
+    }
+
+    /// Keep a public release key with this identity. The private key stays in the external backup.
+    func rememberReleaseKey(_ key: ReleasePublicKey) {
+        guard identity != nil else { return }
+        profile.releasePublicKey = key.hex
+        save()
+    }
+
+    /// Copy the exact 64-character board value, never arbitrary text or file contents.
+    func copyReleaseKey() {
+        guard let key = profile.releasePublicKey.flatMap(ReleasePublicKey.init) else { return }
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(key.hex, forType: .string)
+        message("Release public key copied")
     }
 
     /// Drop backup material on cancellation or after saving to Keychain.

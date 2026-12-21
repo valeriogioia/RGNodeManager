@@ -6,7 +6,7 @@ RGNode Manager lets you read and change your radio node’s settings from a Mac.
 
 ## Download and install
 
-**[Download RGNode Manager 0.1.0 for Apple Silicon](https://github.com/valeriogioia/RGNodeManager/releases/download/v0.1.0/RGNode-Manager-0.1.0-macOS-arm64.zip)** · [Release notes and SHA-256 checksum](https://github.com/valeriogioia/RGNodeManager/releases/tag/v0.1.0)
+**[Download RGNode Manager 0.2.0 for Apple Silicon](https://github.com/valeriogioia/RGNodeManager/releases/download/v0.2.0/RGNode-Manager-0.2.0-macOS-arm64.zip)** · [Release notes and SHA-256 checksum](https://github.com/valeriogioia/RGNodeManager/releases/tag/v0.2.0)
 
 This preview runs on macOS 14 Sonoma or later. It includes Reticulum and LXMF. No separate installation or build is needed.
 
@@ -28,19 +28,27 @@ If macOS reports malware or a damaged app, stop and check the download.
 
 These screenshots use example addresses and settings. Select an image to see it at full size.
 
-| Create or restore your identity | Connect to Reticulum |
+| Set up your identity and release key | Connect to Reticulum |
 | --- | --- |
-| [![Identity setup with options to create an identity or restore a backup](design/Identity.png)](design/Identity.png) | [![Reticulum connection with individual TCP server tests and a Test all button](design/Connection.png)](design/Connection.png) |
+| [![The identity step with options to generate a release key or load an encrypted key](docs/screenshots/Identity.png)](docs/screenshots/Identity.png) | [![Reticulum connection with individual TCP server tests and a Test all button](design/Connection.png)](design/Connection.png) |
 | **Add a node** | **Read its settings** |
 | [![Add node screen showing the updater address and the field for the node address](docs/screenshots/Add.png)](docs/screenshots/Add.png) | [![Node name, Ethernet and Wi-Fi settings with the section list in the sidebar](design/Settings.png)](design/Settings.png) |
 
 ## First connection
 
-1. **Set up your identity.** Open RGNode Manager and create a local identity or restore one from an encrypted Manager backup or a raw 64-byte Reticulum private identity file. When restoring, check the displayed address. The app reuses this identity every time it opens.
-2. **Connect to Reticulum.** In **Reticulum Connection**, choose a connection method. If you use TCP, test the servers individually or all at once. A successful test means the server accepts connections. A signed reply from your node confirms that you can reach it.
-3. **Back up your identity.** Choose **Local identity → Back up identity** and save the encrypted backup. Keep its passphrase separately. Copy the app’s public **updater LXMF address**.
-4. **Authorize the app on the board.** In RGNode Setup, enable **Firmware updates (LXMF)**. Paste the app’s address into an available updater slot and configure a trusted **release public key** as described in the [RGNode setup instructions](https://github.com/lucamartinetti/RGNode/blob/main/FIRMWARE_UPDATE.md). Keep existing trusted entries. Never enter a private key in the portal. Copy the node’s **Telemetry Address**, save the settings and let the board return to normal operation.
-5. **Add the node on your Mac.** In **Add node**, paste the node’s **Telemetry Address** into **Node LXMF address**. Select **Read via LXMF**. You can save several nodes and switch between them from the sidebar.
+1. **Create or restore your identity.** RGNode Manager reuses your LXMF identity each time it opens. You can restore an encrypted Manager backup or a raw 64-byte Reticulum private identity file. Check the displayed address, then choose **Back up identity…** to save an encrypted `.rgbackup` file.
+2. **Set up a release key on the same screen.** Choose **Generate & back up release key…**, pick a new file and enter a unique passphrase of at least 12 characters. If your board already trusts a release key, keep it. You can skip this step or use **Load encrypted release key…** to recover the public key from an existing encrypted RGNode `.key` file.
+3. **Authorize the app in RGNode Setup.** Enable **Firmware updates (LXMF)**. Copy the 32-character LXMF address into **Updater 1**. Choose **Copy public key** and paste the 64-character value into **Release key 1**. If a slot is already in use, preserve its contents and use a free slot. Copy the node’s **Telemetry Address**, save and let the board return to normal operation. See the [firmware setup instructions](https://github.com/lucamartinetti/RGNode/blob/main/FIRMWARE_UPDATE.md#setting-it-up).
+4. **Connect to Reticulum.** Choose **Continue to connection** and select a connection method. TCP tests check whether the servers accept connections. A signed reply from the node confirms that you can reach it.
+5. **Add the node.** In **Add node**, paste the node’s **Telemetry Address** into **Node LXMF address**. Select **Read via LXMF**. You can save several nodes and switch between them from the sidebar.
+
+### If you already have an identity
+
+Choose **Local identity → Identity & release key…** to generate or load a key at any time. Your LXMF address stays the same. You can copy both values again from **Add node**. Changing the key shown in the app leaves the board’s trusted keys unchanged.
+
+![Identity panel with separate copy controls for the updater address and release public key](docs/screenshots/ReleaseKey.png)
+
+**Keep both backups.** The `.rgbackup` restores your LXMF identity. The encrypted `.key` file holds the private firmware signing key. Keep this file offline and store its passphrase separately. Anyone with both can sign firmware. The app remembers only the release public key and cannot recover a lost private key. Only paste public values into the board.
 
 ## Reading and changing settings
 

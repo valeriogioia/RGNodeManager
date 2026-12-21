@@ -9,6 +9,7 @@ import SwiftUI
     /// Keep a trial alive through confirmation and protect unsent edits.
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         guard let model else { return .terminateNow }
+        if model.managingKey { return .terminateCancel }
         if model.panel == .sending {
             let alert = NSAlert()
             alert.messageText = "A settings change is in progress"
@@ -38,7 +39,7 @@ import SwiftUI
                 .frame(minWidth: 940, minHeight: 620)
                 .preferredColorScheme(.dark)
                 .onAppear { delegate.model = model }
-                .onChange(of: model.panel == .sending || !model.changes.isEmpty) { _, busy in
+                .onChange(of: model.managingKey || model.panel == .sending || !model.changes.isEmpty) { _, busy in
                     NSApp.windows.first(where: { $0.contentView?.window?.title == "RGNode Manager" })?
                         .standardWindowButton(.closeButton)?.isEnabled = !busy
                 }
@@ -51,7 +52,7 @@ import SwiftUI
                     .disabled(!model.canNavigate || model.page == .connection)
                 Button("Add Node…") { model.beginAdd() }.keyboardShortcut("n")
                     .disabled(!model.canNavigate || !model.profile.configured || model.page != .settings)
-                Button("Local Identity…") { model.panel = .identity }.keyboardShortcut("i")
+                Button("Identity & Release Key…") { model.panel = .identity }.keyboardShortcut("i")
                     .disabled(!model.canNavigate)
                 Divider()
                 Button("Read Settings") { model.read(resume: model.phase == .partial || model.phase == .paused) }

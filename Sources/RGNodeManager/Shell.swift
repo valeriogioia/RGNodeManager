@@ -12,7 +12,7 @@ struct Shell: View {
 
     var content: some View {
         VStack(spacing: 0) {
-            Header()
+            Header().disabled(m.managingKey)
             Line()
             if !m.issue.isEmpty && m.panel == nil {
                 HStack {
@@ -52,7 +52,7 @@ struct Shell: View {
             isPresented: Binding(
                 get: { m.panel != nil },
                 set: { shown in
-                    if !shown && m.panel != .sending { m.panel = nil }
+                    if !shown && m.panel != .sending && !m.managingKey { m.panel = nil }
                 })
         ) {
             PanelView().environmentObject(m).preferredColorScheme(.dark)
@@ -81,9 +81,12 @@ struct Header: View {
                 }
                 Divider().frame(height: 18)
                 Menu {
-                    Button("Local identity…") { m.panel = .identity }
+                    Button("Identity & release key…") { m.panel = .identity }
                     Button("Copy updater address") { m.copy(m.profile.identity) }
                     Button("Back up identity…") { m.backup() }
+                    if m.profile.releasePublicKey != nil {
+                        Button("Copy release public key") { m.copyReleaseKey() }
+                    }
                 } label: {
                     HStack(spacing: 9) {
                         Image(systemName: "key")
@@ -93,6 +96,7 @@ struct Header: View {
                         Image(systemName: "chevron.down").font(.caption)
                     }
                 }.menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
+                    .disabled(m.managingKey)
             }
         }
         .menuStyle(.borderlessButton).font(.system(size: 14, weight: .medium))
@@ -117,37 +121,31 @@ struct Welcome: View {
                     VStack(alignment: .leading, spacing: 18) {
                         if m.page == .restore {
                             restore
+                        } else if !m.profile.identity.isEmpty {
+                            Heading("Identity & release key")
+                            IdentityDetails()
+                            Action("Continue to connection", "arrow.right", .primary, 46, wide: true) {
+                                m.openConnection()
+                            }.keyboardShortcut(.defaultAction)
                         } else {
-                            let saved = !m.profile.identity.isEmpty
-                            Text(saved ? "Your local identity" : "Set up your identity")
-                                .font(.system(size: min(geo.size.width * 0.04, 52), weight: .bold)).tracking(-1)
-                                .lineLimit(1).minimumScaleFactor(0.85).accessibilityAddTraits(.isHeader)
+                            Heading("Set up your identity")
                             Text("Use a local LXMF identity to read and change your RGNode settings.")
                                 .foregroundStyle(Color.pale).font(.system(size: geo.size.width > 1200 ? 23 : 19))
                                 .lineSpacing(4).fixedSize(horizontal: false, vertical: true)
                             VStack(spacing: 13) {
-                                if saved {
-                                    AddressRow(address: m.profile.identity).padding(.bottom, 8)
-                                    Action("Continue with saved identity", "key", .primary, 54, wide: true) {
-                                        m.openConnection()
-                                    }
-                                } else {
-                                    Action("Create new identity", "key", .primary, 54, wide: true) {
-                                        m.createIdentity()
-                                    }
-                                    Action("Restore from backup", "folder", .outline, 54, wide: true) {
-                                        m.issue = ""
-                                        m.page = .restore
-                                    }
+                                Action("Create new identity", "key", .primary, 54, wide: true) {
+                                    m.createIdentity()
+                                }
+                                Action("Restore from backup", "folder", .outline, 54, wide: true) {
+                                    m.issue = ""
+                                    m.page = .restore
                                 }
                             }.padding(.vertical, 10)
-                            Note(
-                                "Your identity stays on this Mac and loads automatically every time you open the app.",
-                                "lock")
+                            Note("Your identity loads automatically on this Mac. Once it’s ready, you can generate or restore a firmware release key here.", "lock")
                         }
                     }
-                    .disabled(m.connecting)
-                    .frame(width: min(550, geo.size.width * 0.405), alignment: .leading)
+                    .disabled(m.connecting || m.managingKey)
+                    .frame(width: min(550, geo.size.width * (m.profile.identity.isEmpty ? 0.405 : 0.458)), alignment: .leading)
                     .padding(.leading, geo.size.width * 0.074).padding(.vertical, 20)
                     .frame(maxWidth: .infinity, minHeight: geo.size.height, alignment: .leading)
                 }
@@ -228,9 +226,17 @@ struct AddNode: View {
                         Spacer()
                         Action("Back up identity", "arrow.down.to.line", .link, 30) { m.backup() }
                     }
-                    Note(
-                        "On the board, enable Firmware updates (LXMF). Enter this address in Updater 1 and a trusted public key in Release key 1, then save."
-                    )
+                    if let key = m.profile.releasePublicKey {
+                        Caption("Release key 1 · Public key")
+                        HStack {
+                            PublicKeyRow(key: key)
+                            Spacer()
+                            Action("Copy public key", "doc.on.doc", .link, 32) { m.copyReleaseKey() }
+                        }
+                    } else {
+                        Action("Set up a release key…", "key", .link, 30) { m.panel = .identity }
+                    }
+                    Note("In Firmware updates (LXMF), enable updates and set Updater 1 and a trusted Release key. Keep any existing trusted entries.")
                     Band("Node details", "antenna.radiowaves.left.and.right").padding(.top, 14)
                     Caption("Node LXMF address")
                     HStack {

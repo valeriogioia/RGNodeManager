@@ -47,6 +47,7 @@ The second command submits the signed app to Apple, waits for a decision, attach
 ## Architecture
 
 - `Sources/RGNodeManager` contains the SwiftUI screens, Keychain access, profile, draft and connection lifecycles. The TCP test uses Network.framework. It measures the connection handshake only.
+- `Engine/launcher.py` is the frozen entry point. With no arguments it starts the network engine. With `--release-key` it runs `Engine/release_key.py` once without starting Reticulum or LXMF.
 - `Engine/engine.py` owns one Reticulum instance per process. Communication with the app uses bounded JSON lines over private stdin and stdout. Startup passes the identity through this pipe. The helper accepts `start`, `read`, `set`, `cancel` and `shutdown`. Requests and events share a UUID. The app ignores late events for stale operations or processes.
 - `Engine/protocol.py` encodes and decodes RGNode settings, enforces ranges and transaction size, and tracks command tickets. Replies must be signed for this local destination by the selected LXMF source. The transport checks the custom type, payload type and bounds before forwarding a frame.
 - For a read, request an ordered list of field IDs, consume each returned prefix and request the remaining suffix. A missing reply leaves the completed pages intact. An unsupported field counts as checked. Cached data is unavailable for editing until refreshed.
@@ -56,4 +57,12 @@ The second command submits the signed app to Apple, waits for a decision, attach
 
 The login Keychain holds the updater identity. An exported `.rgbackup` contains a version header, a 16-byte salt, a random nonce, the AES-GCM ciphertext and tag. PBKDF2-HMAC-SHA256 with 600,000 iterations derives a 256-bit key. A raw Reticulum identity has 64 bytes with no integrity metadata. Check its displayed address before completing restoration.
 
-The profile is in `~/Library/Application Support/RGNode Manager/profile.json`. The adjacent `Network` directory holds generated Reticulum configuration and runtime state. A backup covers the updater identity only. Protect both the profile and runtime state. Never include these paths' contents in bug reports.
+The profile is in `~/Library/Application Support/RGNode Manager/profile.json`. The adjacent `Network` directory holds generated Reticulum configuration and runtime state. The identity backup covers only the updater identity. Protect both the profile and runtime state. Never include these paths' contents in bug reports.
+
+## Firmware signing keys
+
+The bundled `Radio --release-key` helper accepts one JSON object over a private stdin pipe and reads through EOF. The request contains `operation` (`generate` or `restore`) and `password`. A restore also supplies `backup` as base64 of the encrypted PEM. Successful replies contain `publicKey` as 64 lowercase hexadecimal digits. Only generation returns `backup`. Failure returns a nonzero exit status without echoing input. The Swift client limits input to 16 KiB, output to 8 KiB and runtime to 30 seconds. Keep passphrases out of command arguments, environment variables, logs and fixtures.
+
+The helper generates an independent Ed25519 key using `cryptography`, encrypts it with `BestAvailableEncryption` in PKCS#8 PEM format and confirms that reopening the PEM yields the same public key. The Swift app creates a new file with mode `0600` and refuses to overwrite an existing backup. It stores only the public key in the profile. Restoring a key accepts a single encrypted Ed25519 PEM of at most 4 KiB. No release key material is sent to the network engine.
+
+For an interoperability check, use a temporary key. In the [RGNode firmware repository](https://github.com/lucamartinetti/RGNode), run `python3 tools/rgnode_bundle.py pubkey /path/to/test.key`, enter the passphrase at the prompt and compare the public key with **Copy public key**. For the reverse check, use the firmware tool’s `keygen` command with a passphrase and load the resulting file in Manager.

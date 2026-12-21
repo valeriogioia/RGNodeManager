@@ -75,6 +75,7 @@ struct Device: Codable, Identifiable {
 
 struct Profile: Codable {
     var identity = ""
+    var releasePublicKey: String?
     var link = LinkConfig()
     var configured = false
     var nodes = [Device]()
@@ -83,18 +84,20 @@ struct Profile: Codable {
     /// Validate persisted selections before opening any network resource.
     static func load(_ file: URL) throws -> Profile {
         guard FileManager.default.fileExists(atPath: file.path) else { return Profile() }
-        let profile = try JSONDecoder().decode(Self.self, from: Data(contentsOf: file))
+        var profile = try JSONDecoder().decode(Self.self, from: Data(contentsOf: file))
         guard validHash(profile.identity), !profile.configured || profile.link.valid,
             profile.nodes.isEmpty || profile.nodes.indices.contains(profile.current),
             profile.nodes.allSatisfy({ validHash($0.id) && $0.id != profile.identity }),
             Set(profile.nodes.map(\.id)).count == profile.nodes.count
         else { throw VaultError.invalid }
+        if let value = profile.releasePublicKey { profile.releasePublicKey = ReleasePublicKey(value)?.hex }
         return profile
     }
 
     /// Restrict local configuration to the current user and redact protected values defensively.
     func persist(to file: URL) throws {
         var safe = self
+        safe.releasePublicKey = releasePublicKey.flatMap(ReleasePublicKey.init)?.hex
         for index in nodes.indices {
             for field in fields where field.secret {
                 if let value = nodes[index].settings[field.id] {

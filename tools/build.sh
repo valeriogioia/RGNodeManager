@@ -34,7 +34,7 @@ iconutil -c icns .build/Icon.iconset -o .build/Icon.icns
     --distpath .build/runtime --workpath .build/freeze --specpath .build \
     --collect-all RNS.Interfaces --hidden-import RNS.vendor.configobj \
     --hidden-import serial --hidden-import serial.tools.list_ports --hidden-import LXMF \
-    --exclude-module tkinter --exclude-module unittest --exclude-module pydoc Engine/engine.py
+    --exclude-module tkinter --exclude-module unittest --exclude-module pydoc Engine/launcher.py
 swift build -c release -Xswiftc -file-prefix-map -Xswiftc "$PWD=."
 binary="$(swift build -c release --show-bin-path)/RGNodeManager"
 stage="$(mktemp -d .build/bundle.XXXXXX)"

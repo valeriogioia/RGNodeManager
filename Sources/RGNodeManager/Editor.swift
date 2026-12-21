@@ -320,25 +320,19 @@ struct PanelView: View {
         }
         .font(.system(size: 15)).foregroundStyle(.white).padding(28)
         .frame(width: 520).background(Color.base).tint(Color.coral)
-        .interactiveDismissDisabled(m.panel == .sending)
+        .interactiveDismissDisabled(m.panel == .sending || m.managingKey)
     }
 
     @ViewBuilder private var identity: some View {
-        Heading("Local identity")
-        Text("Updater LXMF address").foregroundStyle(Color.pale)
-        AddressRow(address: m.profile.identity)
-        Note(
-            "Register this address on your RGNode to authorize remote settings changes. Keep an encrypted backup so you can restore access on another Mac.",
-            "lock")
-        if !m.issue.isEmpty {
-            Note(m.issue, "exclamationmark.triangle", .amber)
-        } else if !m.notice.isEmpty {
+        Heading("Identity & release key")
+        IdentityDetails()
+        if !m.notice.isEmpty {
             Note(m.notice, "checkmark.circle", .ok)
         }
         HStack {
-            Action("Back up identity…", "arrow.down.to.line") { m.backup() }
             Spacer()
-            Action("Done", "", .primary) { m.panel = nil }.keyboardShortcut(.defaultAction)
+            Action("Done", "", .primary) { m.panel = nil }
+                .keyboardShortcut(.defaultAction).disabled(m.managingKey)
         }
     }
 
