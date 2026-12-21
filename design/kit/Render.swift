@@ -22,8 +22,8 @@ import SwiftUI
         guard let defaults = UserDefaults(suiteName: suite) else { throw CocoaError(.fileReadUnknown) }
         defer { defaults.removePersistentDomain(forName: suite) }
         let offline = AppUpdateServices(
-            configured: false, latest: { _, _ in nil },
-            download: { _, _, _ in throw URLError(.notConnectedToInternet) }, stage: { _, _ in }, discard: {})
+            configured: false, latest: { _ in nil },
+            download: { _, _ in throw URLError(.notConnectedToInternet) }, stage: { _, _ in }, discard: {})
         let updates = AppUpdates(defaults: defaults, services: offline, installed: version)
         let model = Manager(file: nil, loadIdentity: { nil }, storeIdentity: { _ in })
         model.profile.nodes = [Device(id: String(repeating: "1234abcd", count: 4), settings: [
