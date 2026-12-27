@@ -21,6 +21,7 @@ from RNS.vendor.configobj import ConfigObj
 import firmware
 import firmware_bundle
 from firmware_pacing import Radio
+import neighbour_names
 import neighbours
 import protocol
 import telemetry
@@ -177,6 +178,7 @@ class Session:
         self.node = None
         self.last_path = {}
         self.last_announce = float("-inf")
+        self.names = neighbour_names.Resolver()
         self.pending_telemetry = None
         self.last_telemetry = {}
         self.router.register_delivery_callback(self.receive)
@@ -548,6 +550,13 @@ class Bridge:
                 self.emit(identifier, "error", message="Could not start Reticulum. Check your connection settings.")
                 return False
             self.emit(identifier, "done", address=self.session.local.hash.hex())
+        elif self.session is not None and operation == "neighbourNames":
+            # Never select a node, announce our identity or reserve the telemetry channel for names.
+            try:
+                labels = self.session.names.lookup(request.get("keys"))
+                self.emit(identifier, "done", values=labels)
+            except Exception:
+                self.emit(identifier, "error", message="Neighbour names unavailable.")
         elif self.session is not None and operation in (
             "read", "set", "telemetry", "neighbours", "firmwareInfo", "firmwarePrepare", "firmwareInstall"
         ):

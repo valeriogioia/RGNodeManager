@@ -325,3 +325,59 @@ private func tablePage(
     #expect(TelemetrySchedule.cooldown(for: model.node, now: .now) > 0)
     #expect(model.neighbourLog.snapshot?.count == 21)
 }
+
+/// Resolve exact observed identities, keeping associated devices and relays distinct.
+@Test func neighbourAnnouncedNames() {
+    let source = heard(1, bluetooth: true)
+    let relayed = heard(2, relay: 3)
+    let snapshot = NeighbourSnapshot(
+        direct: tablePage("direct", [source, heard(1)]), relayed: tablePage("relayed", [relayed]))
+    let hashes = snapshot.identities
+    #expect(hashes == [source.identity, source.device!, relayed.identity, relayed.relay!])
+    let unknown = heard(9).identity
+    let response = [source.identity: "Café", source.device!: "Roof", relayed.relay!: "Hill", unknown: "Other"]
+    let names = NeighbourNames.checked(response, requested: hashes)
+    #expect(names.count == 3 && names[unknown] == nil)
+    #expect(NeighbourFilter(search: "hill").apply([source, relayed], names: names) == [relayed])
+    for unsafe in ["", "  ", "row\nbreak", "a\u{202e}b", String(repeating: "é", count: 49)] {
+        #expect(NeighbourNames.checked([source.identity: unsafe], requested: hashes).isEmpty)
+    }
+}
+
+/// A saved board's authenticated identity is authoritative, regardless of announce order.
+@Test func neighbourSavedNamesWin() {
+    let hash = heard(1).identity
+    let address = heard(2).identity
+    var node = Device(id: address, settings: ["name": "Board"], friendlyName: "Local")
+    #expect(NeighbourNames.local([node]).isEmpty)
+    node.nodeIdentity = hash
+    var other = node
+    other.friendlyName = nil
+    #expect(NeighbourNames.local([other]) == [hash: "Board"])
+    let local = NeighbourNames.local([node, other])
+    #expect(local == [hash: "Local"])
+    let merged = [hash: "Announced"].merging(local) { _, saved in saved }
+    #expect(merged[hash] == "Local" && merged[address] == nil)
+}
+
+/// Count each identity once across media and routes, and distinguish scheduled checks from work in progress.
+@Test func neighbourRefreshLanguage() {
+    var request = NeighbourRequest(node: "node", updater: "updater", full: true)
+    request.waiting = true
+    #expect(request.headline(after: nil) == "Waiting to check for nearby nodes")
+    request.table = "relayed"
+    let empty = NeighbourSnapshot(direct: tablePage("direct", []))
+    #expect(request.headline(after: empty) == "Your node hasn’t heard any neighbours directly.")
+    var snapshot = NeighbourSnapshot(direct: tablePage("direct", [heard(1), heard(1, bluetooth: true)]))
+    #expect(request.headline(after: snapshot) == "Your node heard 1 neighbour directly.")
+    #expect(request.nextCheck(in: 51) == "Checking for neighbours heard through a relay in 51 seconds.")
+    snapshot.relayed = tablePage("relayed", [heard(1, relay: 2), heard(3, relay: 2)])
+    #expect(request.headline(after: snapshot) == "Found 2 neighbours so far.")
+    request.table = "direct"
+    request.offset = 2
+    #expect(request.nextCheck(in: 1) == "Checking for more direct neighbours in 1 second.")
+    request.waiting = false
+    #expect(request.headline(after: snapshot) == "Checking for more direct neighbours…")
+    request.stopping = true
+    #expect(request.headline(after: snapshot) == "Stopping the neighbour check…")
+}

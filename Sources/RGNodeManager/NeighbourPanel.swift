@@ -38,6 +38,7 @@ struct NeighbourFilter: Equatable {
 /// Keep old and arriving pages in separate views, never filling a gap with another snapshot.
 struct NeighbourPanel: View {
     @EnvironmentObject private var m: Manager
+    @Environment(\.scenePhase) private var scenePhase
     @State private var topology = false
     @State private var filter = NeighbourFilter()
     @State private var selection: NeighbourEntry?
@@ -45,19 +46,6 @@ struct NeighbourPanel: View {
 
     /// The graph and list share the same data and inspector.
     init(topology: Bool = false) { _topology = State(initialValue: topology) }
-
-    private var names: [String: String] {
-        var labels = [String: String]()
-        for device in m.profile.nodes {
-            guard let identity = device.nodeIdentity, validHash(identity) else { continue }
-            if let alias = device.friendlyName, !alias.isEmpty {
-                labels[identity] = alias
-            } else if let name = device.settings["name"], !name.isEmpty {
-                labels[identity] = name
-            }
-        }
-        return labels
-    }
 
     var body: some View {
         let log = m.neighbourLog
@@ -83,6 +71,13 @@ struct NeighbourPanel: View {
                     summary(snapshot, saved: saved)
                     if snapshot.count > 0 {
                         observations(snapshot)
+                            .task(id: scenePhase == .active ? snapshot : nil) {
+                                guard scenePhase == .active else { return }
+                                while !Task.isCancelled {
+                                    m.resolveNeighbourNames(snapshot)
+                                    do { try await Task.sleep(for: .seconds(4)) } catch { return }
+                                }
+                            }
                     } else if snapshot.complete {
                         Note("No radio announces heard yet. The tables start empty after every restart and can take hours to fill.", "antenna.radiowaves.left.and.right")
                     } else {
@@ -145,7 +140,7 @@ struct NeighbourPanel: View {
 
     /// Apply filters before graph layout or relay grouping, keeping totals scoped to the entire snapshot.
     @ViewBuilder private func observations(_ snapshot: NeighbourSnapshot) -> some View {
-        let labels = names
+        let labels = m.neighbourLog.announcedNames.merging(NeighbourNames.local(m.profile.nodes)) { _, saved in saved }
         let direct = filter.apply(snapshot.direct?.entries ?? [], names: labels)
         let relayed = filter.apply(snapshot.relayed?.entries ?? [], names: labels)
         HStack(spacing: 9) {
@@ -193,6 +188,7 @@ struct NeighbourPanel: View {
                 NeighbourTable(relayed: true, entries: relayed, names: labels, selection: $selection)
             }
         }
+        Note("While this view is active, Manager checks LXMF announces and requests missing names over Reticulum. Names can be shared. Verify the hash.", "person.text.rectangle")
         Note("These are announces heard by this node. They do not prove a return path. Restarting clears the tables.", "info.circle")
     }
 }

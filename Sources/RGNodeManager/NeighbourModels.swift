@@ -73,6 +73,14 @@ struct NeighbourSnapshot: Codable, Equatable, Sendable {
     var collectedSince: Date { Date(timeIntervalSince1970: direct?.since ?? relayed?.since ?? 0) }
     var count: Int { (direct?.entries.count ?? 0) + (relayed?.entries.count ?? 0) }
 
+    /// Resolve applications, relays and physical devices independently, in observation order.
+    var identities: [String] {
+        var seen = Set<String>()
+        return ((direct?.entries ?? []) + (relayed?.entries ?? []))
+            .flatMap { [$0.identity, $0.relay, $0.device].compactMap { $0 } }
+            .filter { seen.insert($0).inserted }
+    }
+
     /// Only a refresh that has received both replies can replace the cached pair.
     var valid: Bool {
         guard let direct, let relayed else { return false }
@@ -138,5 +146,32 @@ struct NeighbourCollection {
         pending.removeFirst()
         let offset = page.offset + page.entries.count
         if full && offset < page.total { pending.append((page.table, offset)) }
+    }
+}
+
+/// Names are presentation hints. The public hash remains the identifier for every operation.
+enum NeighbourNames {
+    /// A saved alias or a board name is preferred to self-reported announce metadata.
+    static func local(_ devices: [Device]) -> [String: String] {
+        var labels = [String: String]()
+        for device in devices {
+            guard let identity = device.nodeIdentity, validHash(identity) else { continue }
+            if let alias = device.friendlyName, !alias.isEmpty {
+                labels[identity] = alias
+            } else if let name = device.settings["name"], !name.isEmpty, labels[identity] == nil {
+                labels[identity] = name
+            }
+        }
+        return labels
+    }
+
+    /// Only accept a short, single-line label for a requested identity.
+    static func checked(_ results: [String: String], requested: [String]) -> [String: String] {
+        let allowed = Set(requested)
+        return results.filter { hash, name in
+            allowed.contains(hash) && (1...96).contains(name.utf8.count)
+                && !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                && name.rangeOfCharacter(from: .controlCharacters.union(.newlines)) == nil
+        }
     }
 }

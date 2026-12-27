@@ -123,7 +123,11 @@ Under **Neighbours**, select **Quick** for the first page of each table or **Ful
 | --- | --- |
 | [![Direct and relayed observations](docs/screenshots/Neighbours.png)](docs/screenshots/Neighbours.png) | [![Inbound announces on LoRa and Bluetooth](docs/screenshots/NeighbourTopology.png)](docs/screenshots/NeighbourTopology.png) |
 
-Select an observation to [inspect signal history and copy identities](docs/screenshots/NeighbourInspector.png). Search by hash or local name, filter by medium, or sort the list. An identity can occupy several slots. A saved name appears after Manager has matched the identity in a settings read. **Topology** shows incoming announces only. A relay’s signal describes the last link to your board. Neither the earlier links nor a return path are established. Use **+** and **−** to zoom, scroll to pan and **Fit** to return to the overview.
+Select an observation to [inspect signal history and copy identities](docs/screenshots/NeighbourInspector.png). Search by hash or name, filter by medium, or sort the list. An identity can occupy several slots.
+
+**[Where do the names come from?](docs/screenshots/NeighbourNames.png)** Manager uses your friendly name first, then the board name from an authenticated settings read. While **Neighbours** is active and connected, Manager also checks received LXMF announces for each identity, relay and device. For missing names it automatically requests a path to the LXMF delivery address. These requests generate network traffic and may travel over radio. Switch tabs to stop new lookups. A node may publish no name, and several nodes may use the same name. Always check the full hash.
+
+**Topology** shows incoming announces only. A relay’s signal describes the last link to your board. Neither the earlier links nor a return path are established. Use **+** and **−** to zoom, scroll to pan and **Fit** to return to the overview.
 
 [Setup](docs/screenshots/NeighbourSetup.png) · [Partial refresh and countdown](docs/screenshots/NeighbourProgress.png)
 

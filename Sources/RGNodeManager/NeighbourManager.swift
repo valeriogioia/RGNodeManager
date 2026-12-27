@@ -8,6 +8,7 @@ struct NeighbourLog {
     var partial: NeighbourSnapshot?
     var issue = ""
     var loading = false
+    var announcedNames = [String: String]()
 }
 
 /// One explicit user action can span multiple signed requests and cooldowns.
@@ -21,6 +22,31 @@ struct NeighbourRequest: Identifiable {
     var message = "Connecting to Reticulum…"
     var stopping = false
     var waiting = false
+
+    /// Describe the current read or the distinct neighbours already heard in this refresh.
+    func headline(after partial: NeighbourSnapshot?) -> String {
+        if stopping { return "Stopping the neighbour check…" }
+        guard waiting else { return nextCheck(in: 0) }
+        guard let direct = partial?.direct else { return "Waiting to check for nearby nodes" }
+        let count = Set((direct.entries + (partial?.relayed?.entries ?? [])).map(\.identity)).count
+        if partial?.relayed == nil {
+            switch count {
+            case 0: return "Your node hasn’t heard any neighbours directly."
+            case 1: return "Your node heard 1 neighbour directly."
+            default: return "Your node heard \(count) neighbours directly."
+            }
+        }
+        return count == 1 ? "Found 1 neighbour so far." : "Found \(count) neighbours so far."
+    }
+
+    /// Show what will happen automatically when the node can answer again.
+    func nextCheck(in seconds: Int) -> String {
+        let target = table == "direct" ? "direct neighbours" : "neighbours heard through a relay"
+        let action = offset == 0 ? "Checking for \(target)" : "Checking for more \(target)"
+        guard seconds > 0 else { return action + "…" }
+        let delay = seconds == 1 ? "1 second" : "\(seconds) seconds"
+        return "\(action) in \(delay)."
+    }
 }
 
 extension Manager {
@@ -117,7 +143,6 @@ extension Manager {
             let remaining = TelemetrySchedule.cooldown(for: node, now: .now)
             if remaining == 0 { break }
             neighbourRequest?.waiting = true
-            neighbourRequest?.message = "Waiting for the shared telemetry interval."
             try await wait(remaining)
         }
         neighbourRequest?.waiting = false
@@ -145,7 +170,11 @@ extension Manager {
                     guard let self, self.ownsNeighbours(request),
                           self.neighbourRequest?.table == next.table,
                           self.neighbourRequest?.offset == next.offset else { return }
-                    if let message = event.message { self.neighbourRequest?.message = message }
+                    if event.step == 1 {
+                        self.neighbourRequest?.message = "Waiting for the node to reply."
+                    } else if let message = event.message {
+                        self.neighbourRequest?.message = message
+                    }
                     if event.step == 1 || event.step == 2 {
                         self.reserveTelemetryMinute(for: request.node, at: .now)
                     }

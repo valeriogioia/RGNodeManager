@@ -151,10 +151,14 @@ struct TelemetryPanel: View {
                 ProgressView().controlSize(.small)
                 Text(m.statusText.isEmpty ? "Reading settings…" : m.statusText).foregroundStyle(Color.pale)
             } else if tab == .neighbours {
-                let mode = m.neighbourRequest?.full ?? full
-                Label(mode ? "Full · All pages, one request per minute. Full tables may take 10 minutes or more."
-                           : "Quick · First page of each table, one minute apart. Refresh manually.",
-                      systemImage: "clock").foregroundStyle(Color.pale)
+                if m.neighbourRequest != nil {
+                    Label("The node needs a minute between requests for telemetry or neighbours.",
+                          systemImage: "clock").foregroundStyle(Color.pale)
+                } else {
+                    Label(full ? "Full checks all neighbours. This can take 10 minutes or more."
+                               : "Quick checks the most recent neighbours. The two requests are a minute apart.",
+                          systemImage: "clock").foregroundStyle(Color.pale)
+                }
             } else if let reading = last {
                 Label {
                     Text("Last reply \(reading.date.formatted(date: .abbreviated, time: .standard))")
