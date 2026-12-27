@@ -17,6 +17,8 @@ struct EngineCommand: Encodable, Sendable {
     var sequence: UInt32?
     var publicKey: Data?
     var signature: Data?
+    var reviewedRoute: FirmwareRoute?
+    var radioPacing: Bool?
     var keys: [String]?
     var values: [String: String]?
 }
@@ -31,6 +33,7 @@ struct EngineReply: Decodable, Sendable {
     var step: Int?
     var fraction: Double?
     var firmware: FirmwareInfo?
+    var route: FirmwareRoute?
     var patch: FirmwarePatch?
     var telemetry: [String: Int64]?
     var duration: Double?
@@ -57,6 +60,7 @@ enum EngineFailure: LocalizedError {
     typealias Update = @MainActor (EngineReply) -> Void
     private struct Pending {
         let id: String
+        let inactivityLimit: Int?
         let update: Update
         let continuation: CheckedContinuation<EngineReply, Error>
     }
@@ -157,7 +161,9 @@ enum EngineFailure: LocalizedError {
     private func receive(_ reply: EngineReply, epoch: UUID) {
         guard epoch == session, let pending, reply.id == pending.id else { return }
         switch reply.event {
-        case "progress": pending.update(reply)
+        case "progress":
+            if let seconds = pending.inactivityLimit { armTimeout(for: pending.id, seconds: seconds) }
+            pending.update(reply)
         case "done": finish(.success(reply))
         case "error": finish(.failure(EngineFailure.rejected(reply.message ?? "Request failed.")))
         default: shutdown(.invalid)
@@ -187,18 +193,25 @@ enum EngineFailure: LocalizedError {
         do { try write(EngineCommand(id: pending.id, op: "cancel")) } catch { shutdown() }
     }
 
-    /// Serialize changes, reads and startup, with a final guard against a hung process.
+    /// Keep a hung helper bounded even on radio transfers that take hours to finish.
+    private func armTimeout(for id: String, seconds: Int) {
+        timeout?.cancel()
+        timeout = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(seconds))
+            if !Task.isCancelled, self?.pending?.id == id { self?.shutdown(.timedOut) }
+        }
+    }
+
+    /// Only a firmware transfer may renew its timeout by reporting progress.
     func request(_ command: EngineCommand, seconds: Int = 300, update: @escaping Update = { _ in }) async throws
         -> EngineReply
     {
         guard pending == nil else { throw EngineFailure.busy }
         try Task.checkCancellation()
         return try await withCheckedThrowingContinuation { continuation in
-            pending = Pending(id: command.id, update: update, continuation: continuation)
-            timeout = Task { [weak self] in
-                try? await Task.sleep(for: .seconds(seconds))
-                if !Task.isCancelled, self?.pending?.id == command.id { self?.shutdown(.timedOut) }
-            }
+            let inactivityLimit = command.op == "firmwareInstall" ? seconds : nil
+            pending = Pending(id: command.id, inactivityLimit: inactivityLimit, update: update, continuation: continuation)
+            armTimeout(for: command.id, seconds: seconds)
             do { try write(command) } catch { shutdown() }
         }
     }

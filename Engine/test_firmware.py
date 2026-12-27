@@ -1,12 +1,12 @@
-"""Deterministic firmware exchanges with a simulated direct TCP session."""
+"""Deterministic firmware exchanges with a simulated Reticulum session."""
 
 import hashlib
 import struct
 import unittest
-from types import SimpleNamespace
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 import firmware
+from firmware_pacing import Pacing, Radio
 import protocol
 
 
@@ -40,16 +40,21 @@ class Session:
         """Set up a route, reply queue and delays without any system or network I/O."""
         self.answers = [FIRMWARE[item] if isinstance(item, str) else item for item in answers]
         self.sent = []
-        self.interface = SimpleNamespace(online=True)
+        self.route = dict(connection="tcp", hops=1)
+        self.radio = Radio()
         self.cancelled = Mock()
         self.cancelled.is_set.return_value = False
         self.cancelled.wait.return_value = False
         self.progress = Mock()
         self.reboots = 0
 
-    def _direct_tcp(self):
-        """Return the simulated active route."""
-        return self.interface
+    def firmware_route(self):
+        """Return the simulated live route."""
+        return self.route
+
+    def firmware_radio(self):
+        """Return the transmitting modem profile without touching a device."""
+        return self.radio
 
     def transmit(self, data):
         """Record a single packet."""
@@ -74,9 +79,9 @@ class Session:
             self.reboots += 1
         return self._receive_until(0, 0, expected, accepts, False)
 
-    def install(self, manifest=b"abc", payload=b"xyz"):
+    def install(self, manifest=b"abc", payload=b"xyz", **options):
         """Attempt one transfer with synthetic manifest and image metadata."""
-        firmware.install(self, self.progress, manifest, payload, "heltec_v4", 2, IMAGE_HASH, 4096)
+        firmware.install(self, self.progress, manifest, payload, "heltec_v4", 2, IMAGE_HASH, 4096, **options)
 
 
 class FirmwareTests(unittest.TestCase):
@@ -101,13 +106,94 @@ class FirmwareTests(unittest.TestCase):
         session = Session("trial", "unknown")
         info = firmware.inspect_node(session, session.progress)
         self.assertEqual(info, dict(board="heltec_v4", sequence=2, slot=1, imageSize=4096,
-                                    state=7, imageHash="", directTCP=True, updateID="ba7816bf"))
+                                    state=7, imageHash="", route=session.route, radioInterval=session.radio.gap(),
+                                    updateID="ba7816bf"))
         session = Session("confirmed", "unknown", "installed")
-        session.interface = None
+        session.route = dict(connection="unknown", hops=0)
         info = firmware.inspect_node(session, session.progress)
-        self.assertFalse(info["directTCP"])
+        self.assertEqual(info["route"]["connection"], "unknown")
         self.assertEqual(info["imageHash"], IMAGE_HASH[:8].hex())
         self.assertEqual(session.sent, [b"\x03", b"\x07", b"\x07"])
+
+    def test_usable_routes(self):
+        """The radio choice affects pacing only. All paths require a matching trial."""
+        for connection, hops, radio, expected in (
+                ("tcp", 1, True, 0.05), ("tcp", 2, False, 0.05), ("tcp", 3, True, 14.08),
+                ("local", 0, False, 0.05), ("local", 1, True, 14.08), ("lora", 1, False, 14.08),
+                ("lora", 2, True, 14.08), ("reticulum", 3, True, 14.08)):
+            with self.subTest(connection=connection, hops=hops, radio=radio):
+                session = Session("start", "original", "receiving", "ready", *FINISH)
+                session.radio = Radio(sf=8, bandwidth=250000)
+                session.route = dict(connection=connection, hops=hops)
+                session.install(reviewed_route=session.route, radio_pacing=radio)
+                waits = [call.args[0] for call in session.cancelled.wait.call_args_list]
+                self.assertAlmostEqual(sum(waits[:-1]), 2 * expected)
+                self.assertIn(FIRMWARE["confirm"], session.sent)
+                session.progress.assert_any_call(route=session.route)
+
+    def test_changed_route_restores_radio_spacing(self):
+        """An IP-only choice cannot follow a later reroute or a different hop count."""
+        session = Session("receiving", "original", "ready", *FINISH)
+        session.route = dict(connection="tcp", hops=2)
+        original = session.route
+        new = dict(connection="tcp", hops=3)
+        session.radio = Radio(sf=8, bandwidth=250000)
+        session.cancelled.wait.side_effect = lambda _: setattr(session, "route", new)
+        session.install(payload=bytes(512), reviewed_route=original, radio_pacing=False)
+        waits = session.cancelled.wait.call_args_list
+        self.assertEqual(waits[0].args[0], 0.05)
+        self.assertAlmostEqual(sum(call.args[0] for call in waits[1:-1]), 14.08)
+        session.progress.assert_any_call(route=new)
+
+    def test_airtime_and_loss(self):
+        """Match the RGNode 483-byte reference calculation, including both radio headers."""
+        route = dict(connection="tcp", hops=2)
+        radio = Radio.from_settings({"sf": "SF8", "bw": "250 kHz", "cr": "4/5",
+                                     "air15": "0", "air60": "2.5", "airTransit": "10"})
+        self.assertAlmostEqual(Radio().gap(), 27.66848)
+        self.assertAlmostEqual(radio.gap(), 28.16)
+        self.assertGreater(Radio(sf=9).gap(), Radio().gap())
+        self.assertGreater(Radio(cr=8).gap(), Radio().gap())
+        pacing = Pacing(radio, None, False)
+        pacing.observe(route)
+        self.assertAlmostEqual(pacing.reply_window, 84.48)
+        for _ in range(8):
+            pacing.back_off()
+        self.assertAlmostEqual(pacing.gap, 28.16)
+        pacing.observe(dict(connection="tcp", hops=1))
+        self.assertEqual(pacing.gap, 1)
+        self.assertEqual(pacing.reply_window, 15)
+
+    def test_long_radio_transfer(self):
+        """A progressing radio transfer can exceed an hour without bypassing the trial checks."""
+        session = Session("receiving", "original", "ready", *FINISH)
+        session.route = dict(connection="lora", hops=1)
+        session.radio = Radio(sf=12)
+        elapsed = 0
+
+        def advance(delay):
+            """Charge each interruptible delay to a virtual clock."""
+            nonlocal elapsed
+            elapsed += delay
+            return False
+
+        session.cancelled.wait.side_effect = advance
+        with patch.object(firmware.time, "monotonic", side_effect=lambda: elapsed):
+            session.install(payload=bytes(4096))
+        self.assertGreater(elapsed, 3600)
+        self.assertIn(FIRMWARE["confirm"], session.sent)
+        self.assertEqual(session.progress.call_args.kwargs["fraction"], 1)
+
+    def test_radio_cancellation(self):
+        """Long radio waits remain interruptible before any activation."""
+        session = Session("receiving", "original")
+        session.radio = Radio(sf=12)
+        session.route = dict(connection="lora", hops=1)
+        session.cancelled.wait.return_value = True
+        with self.assertRaisesRegex(protocol.ProtocolError, "resume"):
+            session.install(payload=bytes(512))
+        session.cancelled.wait.assert_called_once_with(60)
+        self.assertEqual(len(session.sent), 3)
 
     def test_bad_information(self):
         """Reject truncated, ambiguous and mismatched INFO frames before sending a manifest."""
@@ -175,16 +261,16 @@ class FirmwareTests(unittest.TestCase):
                 session.install()
             self.assertNotIn(FIRMWARE["activate"], session.sent)
 
-    def test_tcp_guard_and_cancellation(self):
+    def test_unavailable_route_and_cancellation(self):
         """An off-route session stops immediately, even in the middle of a block."""
         session = Session()
-        session.interface = None
-        with self.assertRaisesRegex(protocol.ProtocolError, "TCP"):
+        session.route = dict(connection="unknown", hops=0)
+        with self.assertRaisesRegex(protocol.ProtocolError, "Reticulum route"):
             session.install()
         self.assertFalse(session.sent)
         session = Session("receiving", "original")
-        session.cancelled.wait.side_effect = lambda _: setattr(session, "interface", None)
-        with self.assertRaisesRegex(protocol.ProtocolError, "TCP"):
+        session.cancelled.wait.side_effect = lambda _: setattr(session, "route", dict(connection="unknown", hops=0))
+        with self.assertRaisesRegex(protocol.ProtocolError, "Reticulum route"):
             session.install(payload=bytes(512))
         self.assertEqual(len(session.sent), 3)
         session = Session("receiving", "original")

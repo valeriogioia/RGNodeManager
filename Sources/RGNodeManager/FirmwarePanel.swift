@@ -40,11 +40,12 @@ struct FirmwarePanel: View {
 
     /// Keep the installed version and official notes visible throughout the update.
     private func versions(_ plan: FirmwarePlan) -> some View {
-        VStack(alignment: .leading, spacing: 12) {
+        let route = plan.info.route
+        return VStack(alignment: .leading, spacing: 12) {
             HStack {
                 Label(plan.info.boardName, systemImage: "cpu")
                 Spacer()
-                Label(plan.info.directTCP ? "Direct TCP" : "Reticulum", systemImage: "network")
+                Label(route.label, systemImage: route.connection == .lora ? "antenna.radiowaves.left.and.right" : "network")
                     .foregroundStyle(Color.pale).font(.system(size: 13))
             }
             Line()
@@ -60,6 +61,9 @@ struct FirmwarePanel: View {
                 Link(destination: plan.latest.notes) {
                     Label("Release notes", systemImage: "arrow.up.right.square")
                 }.foregroundStyle(Color.ice).font(.system(size: 14))
+            }
+            if let warning = route.warning {
+                Note(warning, "exclamationmark.triangle", .amber)
             }
         }
         .padding(16).background(Color.sidebar, in: RoundedRectangle(cornerRadius: 12))
@@ -79,11 +83,22 @@ struct FirmwarePanel: View {
     @ViewBuilder private func review(_ plan: FirmwarePlan) -> some View {
         if !plan.available {
             Note("Your node is up to date.", "checkmark.circle.fill", .ok)
-        } else if !plan.info.directTCP {
-            Note("To install, connect directly to the board’s Local TCP Server and check again.", "network", .amber)
-        } else if !plan.canInstall {
+        } else if plan.info.sequence == UInt32.max {
             Note("The firmware sequence has reached its limit. Check the board before updating.", "exclamationmark.triangle", .amber)
-        } else {
+        } else if plan.canInstall {
+            if plan.info.route.canChoosePacing {
+                Toggle(isOn: $m.firmware.radioPacing) {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("Slow down for LoRa").font(.headline)
+                        Text(state.radioPacing
+                             ? "\(plan.info.radioDelay) Turn off only if every hop uses IP."
+                             : "Sending at network speed can overload a radio relay. Turn on if any hop uses LoRa or you’re unsure.")
+                            .font(.system(size: 14)).foregroundStyle(Color.pale)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }.toggleStyle(.switch).controlSize(.regular)
+            }
             Note("Manager will verify the official images, sign the update on this Mac and send it via LXMF.", "checkmark.shield")
             Note("Keep the node powered and the app open. The board will restart and run a self-test.", "power", .amber)
         }
@@ -97,8 +112,13 @@ struct FirmwarePanel: View {
                         Button("Install and Restart") { m.installFirmware() }
                         Button("Cancel", role: .cancel) {}
                     } message: {
-                        Text("The transfer may take several minutes. Manager will confirm the update after the self-test. An unconfirmed trial rolls back after 15 minutes.")
+                        let route = plan.info.route
+                        let radio = route.connection == .lora || (route.canChoosePacing && state.radioPacing)
+                        let duration = radio ? "Radio transfers can take hours." : "The transfer may take several minutes."
+                        Text("\(duration) Manager will confirm the update after the self-test. An unconfirmed trial rolls back after 15 minutes.")
                     }
+            } else if !plan.info.route.available {
+                Action("Check again", "arrow.clockwise") { m.checkFirmware() }
             }
         }
     }

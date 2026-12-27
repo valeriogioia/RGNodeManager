@@ -12,6 +12,7 @@ import time
 from dataclasses import dataclass
 
 import protocol
+from firmware_pacing import Pacing
 
 OFFER, DATA, ACTIVATE, CONFIRM = 0x01, 0x02, 0x04, 0x05
 REPORT = 0x80
@@ -21,7 +22,7 @@ BUSY_STATES = (RESTARTING, TRIAL, protocol.RESTARTING, protocol.TRIAL)
 FELL_BACK, SELF_TEST = 1, 2
 BLOCK, PIECE = 4096, 256
 TRIAL_MINUTES = 15
-DIRECT_REQUIRED = "Connect directly to the node’s Local TCP Server to install firmware."
+ROUTE_REQUIRED = "No active Reticulum route. Check the connection and retry the same update."
 REFUSALS = {
     1: "The node rejected the firmware manifest.",
     2: "The node does not trust this release key. Check Release key 1 or 2 in RGNode Setup.",
@@ -63,10 +64,10 @@ class _Status(protocol.Status):
         return protocol.ProtocolError(REFUSALS.get(self.reason, "The node refused the firmware update."))
 
 
-def _direct(session):
-    """Recheck the live next hop because Reticulum can learn a different route."""
-    interface = session._direct_tcp()
-    return interface is not None and interface.online
+def require_route(route):
+    """Only an active route to this destination can carry firmware writes."""
+    if route["connection"] == "unknown":
+        raise protocol.ProtocolError(ROUTE_REQUIRED)
 
 
 def _pause(session, seconds):
@@ -90,7 +91,8 @@ def _read_info(session, status, require_hash):
         if raw[1] or not require_hash:
             return dict(board=raw[20:].decode("ascii"), slot=raw[2], imageSize=size,
                         imageHash=digest.hex() if raw[1] else "", sequence=sequence,
-                        state=status.state, updateID=status.change.hex(), directTCP=_direct(session))
+                        state=status.state, updateID=status.change.hex(), route=session.firmware_route(),
+                        radioInterval=session.firmware_radio().gap())
     raise protocol.ProtocolError("The node has not finished hashing its firmware. Check again in a minute.")
 
 
@@ -104,7 +106,7 @@ def inspect_node(session, progress):
 class _Transfer:
     """One bounded offer, resumable transfer, activation and verified confirmation."""
 
-    def __init__(self, session, progress, manifest, payload):
+    def __init__(self, session, progress, manifest, payload, reviewed_route, radio_pacing):
         """Track the manifest ID, consumed tickets and adaptive packet gap in memory."""
         self.session = session
         self.progress = progress
@@ -112,18 +114,23 @@ class _Transfer:
         self.payload = payload
         self.identifier = hashlib.sha256(manifest).digest()[:4]
         self.blocks = (len(payload) + BLOCK - 1) // BLOCK
-        self.gap = 0.05
+        self.route = None
+        self.pacing = Pacing(session.firmware_radio(), reviewed_route, radio_pacing)
         self.spent = set()
         self.status = None
         self.activating = False
         self.confirming = False
 
     def _guard(self):
-        """Prevent an interrupted or rerouted operation from sending another piece."""
+        """Recheck availability and update spacing when Reticulum changes routes."""
         if self.session.cancelled.is_set():
             raise InterruptedError
-        if not _direct(self.session):
-            raise protocol.ProtocolError(DIRECT_REQUIRED)
+        route = self.session.firmware_route()
+        if self.route != route:
+            self.route = route
+            self.progress(route=route)
+            self.pacing.observe(route)
+        require_route(route)
 
     def _fresh(self, raw):
         """Drop replies sent before a previous command consumed the node's ticket."""
@@ -161,15 +168,27 @@ class _Transfer:
         raw = self.session.ask(data, protocol.STATUS, restarting=restarting, accepts=accepted)
         return self._record(raw)
 
-    def _burst(self, packets):
-        """Send one manifest or missing block pieces, then recover lost reports via status."""
+    def _burst(self, packets, label):
+        """Space each piece, including retransmissions, and allow time for radio reports."""
         start = time.monotonic()
-        for packet in packets:
+        for index, packet in enumerate(packets, 1):
             self._guard()
             self.session.transmit(packet)
-            _pause(self.session, self.gap)
+            delay = self.pacing.gap
+            if self.pacing.radio_gap:
+                while True:
+                    seconds = f"{delay:.1f}" if delay < 1 else f"{delay:.0f}"
+                    self.progress(message=f"{label} · Piece {index} · Waiting {seconds} s for radio")
+                    if delay <= 5:
+                        break
+                    tick = 60 if delay > 120 else 5
+                    _pause(self.session, tick)
+                    delay -= tick
+            _pause(self.session, delay)
+        if self.pacing.radio_gap:
+            self.progress(message="Waiting for the node to report which pieces arrived…")
         raw = self.session._receive_until(
-            start, time.monotonic() + 15, protocol.STATUS,
+            start, time.monotonic() + self.pacing.reply_window, protocol.STATUS,
             lambda reply: self._fresh(reply) and reply != self.status.raw, False,
         )
         if raw is None:
@@ -183,9 +202,9 @@ class _Transfer:
             raise protocol.ProtocolError("The node reported an invalid firmware manifest offset.")
         self.progress(message="Sending the signed firmware manifest…", fraction=0.01)
         self._burst(
-            struct.pack(">B4sHH4s", OFFER, self.identifier, len(self.manifest), index, self.status.ticket)
-            + self.manifest[index:index + PIECE]
-            for index in range(offset, len(self.manifest), PIECE)
+            (struct.pack(">B4sHH4s", OFFER, self.identifier, len(self.manifest), index, self.status.ticket)
+             + self.manifest[index:index + PIECE] for index in range(offset, len(self.manifest), PIECE)),
+            "Sending the signed manifest",
         )
 
     def _send_block(self, block):
@@ -200,16 +219,18 @@ class _Transfer:
         self.progress(message=f"Sending firmware block {block + 1} of {self.blocks}…",
                       fraction=0.03 + 0.80 * block / self.blocks)
         self._burst(
-            struct.pack(">B4sHB", DATA | (REPORT if i == missing[-1] else 0), self.identifier, block, i)
-            + data[i * PIECE:(i + 1) * PIECE] for i in missing
+            (struct.pack(">B4sHB", DATA | (REPORT if i == missing[-1] else 0), self.identifier, block, i)
+             + data[i * PIECE:(i + 1) * PIECE] for i in missing),
+            f"Block {block + 1} of {self.blocks}",
         )
 
     def _stage(self, current_sequence):
         """Use only the board's signed progress and stop before replacing another transfer."""
-        deadline = time.monotonic() + 3600
+        # A healthy radio transfer can last hours. Bound every state by a finite
+        # retry budget instead of timing out while waiting for radio airtime.
         attempts = {}
         offers = polls = 0
-        while time.monotonic() < deadline:
+        while True:
             status = self.status
             ours = status.change == self.identifier
             if status.sequence != current_sequence or status.state in BUSY_STATES:
@@ -247,9 +268,10 @@ class _Transfer:
                 if attempts[block] > 8:
                     raise protocol.ProtocolError("Transfer stalled. Check the connection and resume this update.")
                 if attempts[block] > 1:
-                    self.gap = min(1.0, self.gap * 2)
+                    self.pacing.back_off()
                 self._send_block(block)
-        raise protocol.ProtocolError("Transfer timed out. Check the connection and resume this update.")
+            else:
+                raise protocol.ProtocolError("The node reported an unknown firmware state.")
 
     def _check_image(self, board, slot, sequence, image_hash, image_size, trial):
         """Verify the new slot and image metadata, requiring the SHA-256 prefix after trial."""
@@ -324,12 +346,12 @@ class _Transfer:
 
 
 def install(session, progress, manifest: bytes, payload: bytes, board: str, sequence: int,
-            image_hash: bytes, image_size: int) -> None:
+            image_hash: bytes, image_size: int, *, reviewed_route=None, radio_pacing=True) -> None:
     """Install one verified bundle and distinguish paused transfers from uncertain trials."""
     if (not 0 < len(manifest) <= 8185 or not 0 < len(payload) <= 2 * 1024 * 1024 - 8192
             or not 0 < sequence <= 0xFFFFFFFF or len(image_hash) != 32 or image_size <= 0):
         raise protocol.ProtocolError("Invalid firmware bundle.")
-    transfer = _Transfer(session, progress, manifest, payload)
+    transfer = _Transfer(session, progress, manifest, payload, reviewed_route, radio_pacing)
     try:
         transfer.run(board, sequence, image_hash, image_size)
     except (InterruptedError, TimeoutError, protocol.ProtocolError) as error:
