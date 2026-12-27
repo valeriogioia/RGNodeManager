@@ -13,10 +13,9 @@ The app runs on macOS 14 Sonoma or later. It includes Reticulum and LXMF. No sep
 This page describes the `main` branch. Features listed under **Unreleased** in the [changelog](CHANGELOG.md) arrive in the download with the next release.
 
 1. Download the app ZIP above and extract it. Move **RGNode Manager.app** to **Applications**.
-2. Open the app. This build uses an ad hoc signature and has not been notarized by Apple.
-3. If macOS cannot verify the developer, dismiss the alert. If you trust the download, go to **System Settings → Privacy & Security**, find RGNode Manager under **Security** and choose **Open Anyway**. Confirm when prompted. [Apple’s instructions](https://support.apple.com/guide/mac-help/mh40616/mac) explain this one-time exception.
+2. Open **RGNode Manager** from Applications. If macOS asks you to confirm that you want to open an app downloaded from the internet, choose **Open**.
 
-If macOS reports malware or a damaged app, stop and check the download.
+Starting with version 1.0.0, official releases use a Developer ID signature and Apple notarization. If macOS cannot verify the developer or reports malware or a damaged app, stop and check the download.
 
 ### App updates
 
