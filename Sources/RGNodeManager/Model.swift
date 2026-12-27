@@ -55,6 +55,10 @@ enum ReadPhase { case idle, fetching, waiting, paused, partial, ready }
     @Published var telemetryLog = TelemetryLog()
     var telemetryTask: Task<Void, Never>?
     let telemetryStore: TelemetryStore
+    @Published var neighbourLog = NeighbourLog()
+    @Published var neighbourRequest: NeighbourRequest?
+    var neighbourTask: Task<Void, Never>?
+    let neighbourStore: NeighbourStore
     private var firmwareTask: Task<Void, Never>?
     var firmwareBusy: Bool { panel == .firmware && firmware.busy }
     @Published var statusText = ""
@@ -84,6 +88,7 @@ enum ReadPhase { case idle, fetching, waiting, paused, partial, ready }
     ) {
         self.file = file
         telemetryStore = TelemetryStore(profile: file)
+        neighbourStore = NeighbourStore(profile: file)
         self.loadIdentity = loadIdentity
         self.storeIdentity = storeIdentity
         engine =
@@ -125,10 +130,16 @@ enum ReadPhase { case idle, fetching, waiting, paused, partial, ready }
     var readyToSend: Bool {
         !changes.isEmpty && problem == nil && modified.count == changes.count
             && modified.allSatisfy { received.contains($0.id) && !unsupported.contains($0.id) } && !reading
-            && !connecting && hasNode && panel != .sending && telemetryRequest == nil
+            && !connecting && hasNode && panel != .sending && telemetryRequest == nil && neighbourRequest == nil
     }
     var problem: String? {
         if totalBytes > 268 { return "Over 268 bytes. Send fewer changes at once." }
+        if changes["telemetry_neighbours"] == "Enabled" {
+            guard received.contains("telemetry"), !unsupported.contains("telemetry"), value("telemetry") == "Enabled"
+            else { return "Enable telemetry before turning on radio neighbours." }
+            guard telemetrySetupKnown, TelemetrySchedule.requesters.contains(where: { validHash(value($0)) })
+            else { return "Read the requester slots and allow at least one requester." }
+        }
         for f in modified where f.error(value(f.id)) != nil { return "Check \(f.label)." }
         if changes["sleep"] != nil || changes["wake"] != nil {
             guard received.isSuperset(of: ["sleep", "wake"]), let wake = Double(value("wake")),
@@ -174,6 +185,7 @@ enum ReadPhase { case idle, fetching, waiting, paused, partial, ready }
         if persist, let file {
             do { try updated.persist(to: file) } catch { throw VaultError.profile }
         }
+        if profile.identity != updated.identity { resetNeighbours() }
         profile = updated
         identityStorage = identityFile == nil ? .keychain : .file
         guard identity == nil else { return }
@@ -321,7 +333,7 @@ enum ReadPhase { case idle, fetching, waiting, paused, partial, ready }
 
     /// Begin a fresh edit of the persisted network configuration.
     func openConnection() {
-        guard canNavigate, !settingsConnectionActive else { return }
+        guard canNavigate, neighbourRequest == nil, !settingsConnectionActive else { return }
         resetConnectionDraft()
         page = .connection
     }
@@ -359,7 +371,7 @@ enum ReadPhase { case idle, fetching, waiting, paused, partial, ready }
     /// Validate the draft through the engine, with an injectable startup boundary for offline tests.
     @discardableResult
     func connect(testOnly: Bool, startup: (@MainActor (LinkConfig) async throws -> Void)? = nil) -> Task<Void, Never>? {
-        guard canNavigate, let identity, connection.valid, settingsConnectionActive || page == .connection else { return nil }
+        guard canNavigate, neighbourRequest == nil, let identity, connection.valid, settingsConnectionActive || page == .connection else { return nil }
         let inSettings = settingsConnectionActive
         let link = connection
         connecting = true
@@ -426,7 +438,7 @@ enum ReadPhase { case idle, fetching, waiting, paused, partial, ready }
 
     /// Ignore stale TCP results after a host, port or screen changes.
     func test(_ server: Gateway) {
-        guard canNavigate, settingsConnectionActive || page == .connection, connection.servers.contains(server),
+        guard canNavigate, neighbourRequest == nil, settingsConnectionActive || page == .connection, connection.servers.contains(server),
               let probe = TCPProbe(server: server), checks[server.id] != .testing else { return }
         if settingsConnectionActive {
             settingsConnectionSaved = false
@@ -447,6 +459,7 @@ enum ReadPhase { case idle, fetching, waiting, paused, partial, ready }
     func beginAdd() {
         guard canNavigate, profile.configured else { return }
         issue = ""
+        resetNeighbours()
         nodeDraft = NodeDraft()
         page = .add
     }
@@ -485,6 +498,8 @@ enum ReadPhase { case idle, fetching, waiting, paused, partial, ready }
         panel = nil
         if corrected {
             forgetTelemetry(for: node.id)
+            profile.nodes[profile.current].nodeIdentity = nil
+            profile.nodes[profile.current].firmwareSignature = nil
             profile.nodes[profile.current].telemetryInterval = nil
             profile.nodes[profile.current].telemetryLastRequest = nil
             profile.nodes[profile.current].telemetryLastAttempt = nil
@@ -498,6 +513,7 @@ enum ReadPhase { case idle, fetching, waiting, paused, partial, ready }
     /// Keep the address and cached fields tied to a single selection.
     func select(_ index: Int) {
         guard canNavigate, profile.nodes.indices.contains(index) else { return }
+        resetNeighbours()
         profile.current = index
         section = .ip
         page = .settings
@@ -516,6 +532,7 @@ enum ReadPhase { case idle, fetching, waiting, paused, partial, ready }
             }
             endSettingsConnection()
         }
+        resetNeighbours()
         forgetTelemetry(for: node.id)
         profile.nodes.remove(at: profile.current)
         profile.current = 0
@@ -549,6 +566,9 @@ enum ReadPhase { case idle, fetching, waiting, paused, partial, ready }
     /// Cache bounded public values, replacing secret data with presence markers.
     func merge(_ reply: EngineReply) {
         guard hasNode else { return }
+        if let hash = reply.nodeIdentity, validHash(hash), hash.contains(where: { $0 != "0" }) {
+            profile.nodes[profile.current].nodeIdentity = hash.lowercased()
+        }
         for field in fields {
             let key = field.id
             if reply.unsupported?.contains(key) == true {
@@ -567,7 +587,7 @@ enum ReadPhase { case idle, fetching, waiting, paused, partial, ready }
     /// Prioritize the selected section and request only unanswered keys on resume.
     func read(resume: Bool = false) {
         guard let identity, hasNode, !reading, panel == nil, !connecting, telemetryRequest == nil,
-              resume || changes.isEmpty else { return }
+              neighbourRequest == nil, resume || changes.isEmpty else { return }
         if !resume {
             received = []
             unsupported = []
@@ -670,6 +690,26 @@ enum ReadPhase { case idle, fetching, waiting, paused, partial, ready }
         return try await engine.request(EngineCommand(op: "telemetry", node: address), seconds: 600, update: update)
     }
 
+    /// Request one authenticated table page through the same LXMF engine as ordinary telemetry.
+    func fetchNeighbours(_ address: String, table: String, offset: Int,
+                         update: @escaping EngineClient.Update) async throws -> EngineReply {
+        guard let identity else { throw VaultError.missing }
+        try await engine.connect(identity: identity, link: profile.link, update: update)
+        try Task.checkCancellation()
+        let command = EngineCommand(op: "neighbours", node: address, table: table, offset: offset)
+        return try await engine.request(command, seconds: 600, update: update)
+    }
+
+    /// Stop the active table request without touching another transaction.
+    func interruptNeighbours() {
+        if neighbourRequest != nil { engine.cancel() }
+    }
+
+    /// Drop any pending page before starting a session for a new selection.
+    func disconnectForNodeSwitch() {
+        engine.shutdown()
+    }
+
     /// Interrupt only a telemetry request, never a firmware transaction or a settings trial.
     func stopTelemetry() {
         guard telemetryRequest != nil, telemetryRequest?.stopping == false else { return }
@@ -680,6 +720,7 @@ enum ReadPhase { case idle, fetching, waiting, paused, partial, ready }
 
     /// Release resources after the quit decision is final.
     func close() {
+        resetNeighbours()
         generation = UUID()
         firmwareTask?.cancel()
         telemetryTask?.cancel()
@@ -697,7 +738,7 @@ extension Manager {
 
     /// Check a selected node on demand without unlocking its release key or changing its settings.
     func checkFirmware() {
-        guard let identity, page == .settings, hasNode, firmwareTask == nil,
+        guard let identity, page == .settings, hasNode, firmwareTask == nil, neighbourRequest == nil,
               canNavigate || (panel == .firmware && firmware.canRetryCheck) else { return }
         firmware = FirmwareState()
         panel = .firmware
@@ -731,17 +772,28 @@ extension Manager {
     }
 
     /// Bind the pacing choice to the reviewed route. Keep the signing key on this side of the pipe.
-    private func authorize(_ plan: FirmwarePlan, patch: FirmwarePatch) async throws -> EngineCommand? {
+    private func authorize(_ plan: FirmwarePlan, patch: FirmwarePatch,
+                           replaceUpdateID: String?) async throws -> EngineCommand? {
         let bytes = try plan.signingBytes(patch)
         guard let key = try await firmwareSigningKey() else { return nil }
-        return try EngineCommand(
+        try Task.checkCancellation()
+        guard node.id == plan.node, replaceUpdateID == nil || plan.info.pausedID == replaceUpdateID else {
+            throw EngineFailure.invalid
+        }
+        let signature = try FirmwarePlan.resumeSignature(for: bytes, key: key, cached: node.firmwareSignature)
+        var updated = profile
+        updated.nodes[updated.current].firmwareSignature = signature
+        if let file { try updated.persist(to: file) }
+        profile = updated
+        return EngineCommand(
             op: "firmwareInstall", node: plan.node, publicKey: key.publicKey.rawRepresentation,
-            signature: key.signature(for: bytes), reviewedRoute: plan.info.route,
-            radioPacing: !plan.info.route.canChoosePacing || firmware.radioPacing)
+            signature: signature, reviewedRoute: plan.info.route,
+            radioPacing: !plan.info.route.canChoosePacing || firmware.radioPacing,
+            replaceUpdateID: replaceUpdateID)
     }
 
     /// Bind the install to the reviewed release and keep the Mac awake through the trial.
-    func installFirmware() {
+    func installFirmware(replacing pausedID: String? = nil) {
         guard panel == .firmware, firmware.phase == .reviewed, firmwareTask == nil,
               let plan = firmware.plan, plan.canInstall, node.id == plan.node, changes.isEmpty else { return }
         firmware.phase = .installing
@@ -757,7 +809,7 @@ extension Manager {
                 let patch = try await engine.prepareFirmware(plan, update: firmwareProgress)
                 try Task.checkCancellation()
                 firmware.message = "Signing the update on this Mac…"
-                guard let command = try await authorize(plan, patch: patch) else {
+                guard let command = try await authorize(plan, patch: patch, replaceUpdateID: pausedID) else {
                     firmware.phase = .reviewed
                     return
                 }
@@ -770,6 +822,8 @@ extension Manager {
                 phase = .idle
                 // Allow long radio transfers while bounding silence from the helper to 90 minutes.
                 _ = try await engine.request(command, seconds: 90 * 60, update: firmwareProgress)
+                profile.nodes[profile.current].firmwareSignature = nil
+                save()
                 firmware.phase = .complete
             } catch {
                 firmware.phase = .failed

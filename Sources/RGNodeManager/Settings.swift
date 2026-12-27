@@ -169,7 +169,8 @@ let blocks: [Block] = {
                     F("telemetry", "Telemetry", flags),
                     F("interval", "Announce interval (hours)", range: 0...24, bytes: 1),
                 ]
-            ] + (1...4).map { [F("requester\($0)", "Requester \($0) (LXMF address)")] },
+            ] + [[F("telemetry_neighbours", "Radio neighbours", flags)]]
+                + (1...4).map { [F("requester\($0)", "Requester \($0) (LXMF address)")] },
             note: "Only the listed requesters can ask for telemetry."),
         Block(
             .battery,

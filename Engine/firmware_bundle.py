@@ -153,4 +153,5 @@ def send(session, request, progress, candidate):
     manifest = candidate.verified_manifest(base64.b64decode(request["publicKey"], validate=True),
                                            base64.b64decode(request["signature"], validate=True))
     firmware.install(session, progress, manifest, candidate.payload, fields[3], fields[2], fields[6], fields[5],
-                     reviewed_route=request.get("reviewedRoute"), radio_pacing=request.get("radioPacing", True))
+                     reviewed_route=request.get("reviewedRoute"), radio_pacing=request.get("radioPacing", True),
+                     replace_update_id=request.get("replaceUpdateID"))

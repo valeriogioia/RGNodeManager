@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+### Radio neighbours
+
+With RGNode 2.0.11 or later, enable Radio neighbours from Telemetry → Setup and review the change before sending. See direct and relayed LoRa and Bluetooth observations in a searchable list or a zoomable topology. Quick and Full share the one-minute telemetry interval. A previous local snapshot stays available while new pages arrive.
+
+### Resume firmware updates and recover TCP speed
+
+Resume an interrupted update using the same verified signature. A separate confirmation lets you replace a paused transfer from an older build. The board can reuse matching complete blocks.
+
+TCP transfers now recover speed after packet loss. In a simulated 107-block transfer with five single-piece retries, total scheduled packet delays fell from 1,604.1 seconds to 86.1 seconds. These figures exclude network latency and board processing. Radio airtime limits still apply.
+
 ### Firmware updates over Reticulum
 
 Install board firmware over a relay, a shared Reticulum instance or LoRa USB as well as direct TCP. The firmware window shows the hop count and first connection, warns about indirect routes and explains the delay between radio packets. Long transfers can continue while making progress. Firmware signing, user confirmation and trial rollback remain in place.

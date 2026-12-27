@@ -41,7 +41,7 @@ struct NodeSidebar: View {
             }
             Line().padding(.horizontal, 8).padding(.top, 8)
             Action("Firmware update…", "arrow.down.circle", .link, 34) { m.checkFirmware() }
-                .disabled(!m.canNavigate).padding(.top, 6).padding(.leading, 9)
+                .disabled(!m.canNavigate || m.neighbourRequest != nil).padding(.top, 6).padding(.leading, 9)
                 .help("Finish reading and review or discard pending settings before checking for updates.")
             Action("Add node", "plus", .link) { m.beginAdd() }.disabled(!m.canNavigate).padding(.top, 8).padding(
                 .leading, 9)
@@ -248,8 +248,9 @@ struct SettingsView: View {
                     TelemetryPanel().id(m.node.id)
                 } else {
                     if m.telemetryRequest != nil { TelemetryWaiting().padding(.bottom, 10) }
+                    if m.neighbourRequest != nil { NeighbourProgress().padding(.bottom, 10) }
                     ReadHeader().padding(.bottom, size.short ? 10 : (size.roomy ? 18 : 14))
-                        .disabled(m.telemetryRequest != nil)
+                        .disabled(m.telemetryRequest != nil || m.neighbourRequest != nil)
                     ScrollView {
                         VStack(alignment: .leading, spacing: size.short ? 12 : (size.roomy ? 30 : 22)) {
                             ForEach(visible, id: \.title) { block in BlockView(block: block) }

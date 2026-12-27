@@ -73,7 +73,7 @@ def check_runtime(radio, versions, documents):
     modules = set(archive.toc)
     roots = {mod.split(".")[0] for mod in modules}
     known = {"engine", "firmware", "firmware_bundle", "firmware_pacing", "protocol", "release_key", "telemetry",
-             "RNS", "LXMF", "serial", "cryptography", "cffi", "pycparser"}
+             "neighbours", "RNS", "LXMF", "serial", "cryptography", "cffi", "pycparser"}
     unknown = roots - sys.stdlib_module_names - known
     vendors = {mod.split(".")[2] for mod in modules if mod.startswith("RNS.vendor.")}
     unknown.update(vendors - {"configobj", "i2plib", "platformutils", "umsgpack"})

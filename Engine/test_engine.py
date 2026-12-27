@@ -26,6 +26,7 @@ import engine
 from firmware_bundle import CONTEXT, digest
 from test_firmware import FIRMWARE
 from test_firmware_bundle import synthetic_image
+from test_neighbours import NEIGHBOURS
 
 
 def frame(**overrides):
@@ -263,6 +264,9 @@ class Peer:
         if not message.signature_validated or message.destination_hash != self.local.hash:
             return
         match message.fields:
+            case {0xFB: b"rgnb", 0xFC: b"\x01\x00"} if len(message.fields) == 2:
+                self.reply(message, {0xFB: b"rgnb", 0xFC: NEIGHBOURS["direct"]})
+                return
             case {0x09: [{0x01: [float(since), False]}]} if len(message.fields) == 1 and 0 <= message.timestamp - since < 1:
                 counters = {n: 100 + n for n in range(59, 72)}
                 values = {3: 3980, 4: 513, 11: -17, 44: 3, 48: 0x02000A, 50: 1, 51: 0, 52: 3,
@@ -490,6 +494,10 @@ class LoopbackTests(unittest.TestCase):
         installed = self.request("firmwareInfo", node=address)[-1]["firmware"]
         self.assertEqual(installed["imageHash"], digest(target)[:8].hex())
         self.assertEqual(installed["route"], route)
+        # A signed neighbour request uses its own type, independent of the preceding firmware exchange.
+        page = self.request("neighbours", node=address, table="direct", offset=0)
+        self.assertEqual([event["step"] for event in page if "step" in event], [1])
+        self.assertEqual(page[-1]["neighbours"]["entries"][0]["device"], "02" * 16)
 
     def test_signed_pages_and_trial(self):
         """Use generated keys and a real TCP client to verify read, change and confirmation."""
@@ -544,6 +552,8 @@ class LoopbackTests(unittest.TestCase):
         self.assertEqual(info["route"], {"connection": "tcp", "hops": 1})
         pages = self.request("read", node=address, keys=["name", "wifi"])
         self.assertEqual(pages[-1]["values"], {"name": "Test"})
+        self.assertRegex(pages[-1]["nodeIdentity"], r"^[0-9a-f]{32}$")
+        self.assertNotEqual(pages[-1]["nodeIdentity"], address)
         self.assertEqual(pages[-2]["unsupported"], ["wifi"])
         trial = self.request("set", node=address, values={"name": "Updated"})
         self.assertEqual(trial[-1]["values"], {"name": "Updated"})

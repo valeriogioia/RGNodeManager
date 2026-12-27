@@ -114,6 +114,20 @@ Some firmware versions omit fields. A node may also alternate radio and network 
 
 [![Network activity and routing counters](docs/screenshots/TelemetryNetwork.png)](docs/screenshots/TelemetryNetwork.png)
 
+## See which nodes your board hears
+
+With [RGNode 2.0.11 or later](https://github.com/lucamartinetti/RGNode/blob/v2.0.11/RADIO_NEIGHBOURS.md), open **Telemetry (LXMF) → Setup** and switch on **Radio neighbours**. Telemetry must be enabled and this Mac must be a listed requester to read the tables. Updater permission is needed to change settings remotely. Choose **Review changes** and check the requester slots before sending. A restart clears the in-memory observations. It can take hours to hear new announces.
+
+Under **Neighbours**, select **Quick** for the first page of each table or **Full** for all pages. Choose **Refresh neighbours**. All pages share the node’s one-reply-per-minute limit with ordinary telemetry. The app shows each page as it arrives. You can stop, browse the previous snapshot, or return to other sections. Neighbours are never polled automatically. A timeout alone cannot tell you whether the feature is enabled.
+
+| [List and relay groups](docs/screenshots/Neighbours.png) | [Topology](docs/screenshots/NeighbourTopology.png) |
+| --- | --- |
+| [![Direct and relayed observations](docs/screenshots/Neighbours.png)](docs/screenshots/Neighbours.png) | [![Inbound announces on LoRa and Bluetooth](docs/screenshots/NeighbourTopology.png)](docs/screenshots/NeighbourTopology.png) |
+
+Select an observation to [inspect signal history and copy identities](docs/screenshots/NeighbourInspector.png). Search by hash or local name, filter by medium, or sort the list. An identity can occupy several slots. A saved name appears after Manager has matched the identity in a settings read. **Topology** shows incoming announces only. A relay’s signal describes the last link to your board. Neither the earlier links nor a return path are established. Use **+** and **−** to zoom, scroll to pan and **Fit** to return to the overview.
+
+[Setup](docs/screenshots/NeighbourSetup.png) · [Partial refresh and countdown](docs/screenshots/NeighbourProgress.png)
+
 ## Update the firmware on your node
 
 1. Open a Heltec V4 or V4 R8 node, finish or stop reading settings and resolve any pending edits. Choose **Firmware update…** in the sidebar. Manager reads signed firmware information and checks [official RGNode releases](https://github.com/lucamartinetti/RGNode/releases). Checking does not change the board.
@@ -121,6 +135,8 @@ Some firmware versions omit fields. A node may also alternate radio and network 
 3. Check the hop count. **First hop TCP · 2 hops** means the Mac reaches a TCP server first. The next hop could use radio. Leave **Slow down for LoRa** on if any hop may use radio. Manager pauses between packets so a relay can keep up. Radio transfers can take hours. Turn this off only when you know the entire path uses IP. Direct TCP and USB radio connections use automatic timing.
 4. Choose **Install** and confirm **Install and Restart**. The first time, select your encrypted release key and enter its passphrase if Manager only has the public key. Select **Save signing key in Keychain on this Mac** to skip this step next time. The board must already trust that release key. Telemetry reporting can stay off.
 5. Keep the Mac and board powered and Manager open. The app signs and sends the difference via LXMF. Before the restart you can stop and resume the same update by selecting it again. The board restarts into a 15-minute trial. Manager checks the self-test, confirms the new firmware and verifies the installed image. An unconfirmed trial rolls back. If the result is uncertain, check the installed version again.
+
+**After an interruption**, check for firmware again and choose **Resume update…**. If the board holds an update started by an earlier app version or another updater, review the target first. Confirming can replace the pending transfer. RGNode can reuse matching complete blocks. The unfinished block may need to be sent again. If another operator is working on the board, cancel and coordinate with them first.
 
 ![Firmware check on a sample Heltec V4 node reached over two hops](docs/screenshots/Firmware.png)
 

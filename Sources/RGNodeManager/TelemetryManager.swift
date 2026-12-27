@@ -44,7 +44,7 @@ extension Manager {
     typealias TelemetryTransport = @MainActor (String, @escaping EngineClient.Update) async throws -> EngineReply
 
     var canPollTelemetry: Bool {
-        page == .settings && hasNode && profile.configured && canNavigate && !firmwareBusy
+        page == .settings && hasNode && profile.configured && canNavigate && !firmwareBusy && neighbourRequest == nil
     }
 
     var telemetrySetupFields: [String] { ["telemetry"] + TelemetrySchedule.requesters }
@@ -56,7 +56,7 @@ extension Manager {
     /// Prepare a permission only with verified fields and an empty slot. Never overwrite another requester.
     func stageTelemetrySetup() {
         guard telemetrySetupKnown, page == .settings, hasNode, panel == nil, !reading,
-              !connecting, telemetryRequest == nil, validHash(profile.identity) else { return }
+              !connecting, telemetryRequest == nil, neighbourRequest == nil, validHash(profile.identity) else { return }
         let slots = TelemetrySchedule.requesters
         if !slots.contains(where: { value($0).lowercased() == profile.identity.lowercased() }) {
             guard let available = slots.first(where: { value($0).isEmpty }) else { return }
@@ -67,7 +67,7 @@ extension Manager {
 
     /// Persist only local preferences. Board authorization is reviewed separately.
     func setTelemetryInterval(_ interval: Int?) {
-        guard hasNode, panel == nil, telemetryRequest == nil, !reading, !connecting,
+        guard hasNode, panel == nil, telemetryRequest == nil, neighbourRequest == nil, !reading, !connecting,
               interval.map({ TelemetrySchedule.intervals.contains($0) && node.allowsTelemetry(from: profile.identity) })
                 ?? true else { return }
         profile.nodes[profile.current].telemetryInterval = interval
@@ -92,8 +92,11 @@ extension Manager {
     /// A correction or removal must not transfer local readings to a different device.
     func forgetTelemetry(for address: String) {
         if telemetryLog.address == address { telemetryLog = TelemetryLog() }
+        if neighbourLog.address == address { resetNeighbours() }
         let updater = profile.identity
         Task {
+            do { try await neighbourStore.remove(updater: updater, node: address) }
+            catch { issue = "Could not remove the old neighbour tables on this Mac." }
             do { try await telemetryStore.remove(updater: updater, node: address) }
             catch { issue = "Could not remove the old telemetry history on this Mac." }
         }
@@ -130,6 +133,14 @@ extension Manager {
         }
     }
 
+    /// Both types of telemetry share a single per-node budget. Reserve it on send
+    /// and extend it on receipt to include the latency of a slow radio path.
+    func reserveTelemetryMinute(for address: String, at time: Date) {
+        guard let index = profile.nodes.firstIndex(where: { $0.id == address }) else { return }
+        profile.nodes[index].telemetryLastRequest = time
+        save()
+    }
+
     /// Start the reply countdown when the engine reports transmission, after any announce and path discovery.
     private func telemetryProgress(_ reply: EngineReply, request: TelemetryRequest) {
         guard telemetryRequest?.id == request.id else { return }
@@ -138,9 +149,8 @@ extension Manager {
            let index = profile.nodes.firstIndex(where: { $0.id == request.node }) {
             let now = Date()
             telemetryRequest?.sent = now
-            profile.nodes[index].telemetryLastRequest = now
             profile.nodes[index].telemetryLastAttempt = now
-            save()
+            reserveTelemetryMinute(for: request.node, at: now)
         }
     }
 
@@ -174,11 +184,11 @@ extension Manager {
               let index = profile.nodes.firstIndex(where: { $0.id == request.node }) else { return }
         if sample.failure != nil {
             profile.nodes[index].telemetryLastAttempt = sample.date
+            save()
         } else {
             // Enforce the node’s cooldown after a successful reply even on a slow route.
-            profile.nodes[index].telemetryLastRequest = sample.date
+            reserveTelemetryMinute(for: request.node, at: sample.date)
         }
-        save()
         do {
             let records = try await telemetryStore.append(sample, updater: profile.identity, node: request.node)
             guard telemetryRequest?.id == request.id, node.id == request.node else { return }

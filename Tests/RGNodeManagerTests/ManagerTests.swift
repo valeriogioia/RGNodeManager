@@ -46,7 +46,7 @@ private func temporaryDirectory() throws -> URL {
 
 /// Cover unit conversions, bounds and encoded lengths used in the review sheet.
 @Test func fieldLimits() throws {
-    #expect(Set(fields.map(\.id)).count == 52)
+    #expect(Set(fields.map(\.id)).count == 53)
     let frequency = try #require(fields.first { $0.id == "freq" })
     #expect(frequency.error("868.123456") == nil)
     #expect(frequency.error("868.1234567") != nil)

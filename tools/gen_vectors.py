@@ -1,4 +1,4 @@
-"""Generate deterministic RGNode frames for the settings, firmware and telemetry tests.
+"""Generate deterministic RGNode frames for the settings, firmware, telemetry and radio observations.
 
 The examples use the public RGNode wire layouts with synthetic counters.
 No identity, network access or application imports are required.
@@ -103,8 +103,29 @@ def telemetry_vectors() -> dict[str, bytes]:
     return {"request": fields, "reply": sensors, "extended": extended}
 
 
+def neighbour_vectors() -> dict[str, bytes]:
+    """Independently encode the rgnb requests and two RadioNeighbours.h pages."""
+    custom = b"\x82\xcc\xfb\xc4\x04rgnb\xcc\xfc\xc4\x02"
+    reading = pack(">4B4bH", 97, 99, 110, 94, -17, -14, -26, 0, 1234)
+    reading += (5).to_bytes(3, "big") + (70000).to_bytes(3, "big")
+    direct = pack(">BBBB3sI", 0x11, 2, 16, 0, bytes(3), 86400)
+    direct += bytes([1]) * 16 + bytes([0x81]) + reading + bytes([2]) * 16
+    direct += bytes([1]) * 16 + bytes([2]) + bytes([255]) * 4 + bytes([128]) * 4
+    direct += pack(">H", 1) + (10).to_bytes(3, "big") * 2
+    relayed = pack(">BBBB3sIB", 0x12, 6, 32, 5, bytes(3), 86400, 1)
+    relayed += bytes([3]) * 16 + bytes([4]) * 16 + bytes([3, 0x10]) + reading
+    return {
+        "setting": bytes((0x12, 0x66, 1, 1)),
+        "direct_request": custom + bytes([1, 0]),
+        "relayed_request": custom + bytes([2, 5]),
+        "direct": direct,
+        "relayed": relayed,
+    }
+
+
 if __name__ == "__main__":
-    for label, sample in (("SAMPLE", vectors()), ("FIRMWARE", firmware_vectors()), ("TELEMETRY", telemetry_vectors())):
+    for label, sample in (("SAMPLE", vectors()), ("FIRMWARE", firmware_vectors()),
+                          ("TELEMETRY", telemetry_vectors()), ("NEIGHBOURS", neighbour_vectors())):
         print(f"{label} = {{")
         for name, packet in sample.items():
             print(f'    "{name}": bytes.fromhex("{packet.hex()}"),')

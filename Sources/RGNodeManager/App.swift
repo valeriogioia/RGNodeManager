@@ -120,10 +120,10 @@ struct ManagerApp: App {
                     .disabled(!model.canNavigate || !model.hasNode || model.page != .settings)
                 Divider()
                 Button("Check for Firmware Updates…") { model.checkFirmware() }
-                    .disabled(!model.canNavigate || !model.hasNode || model.page != .settings)
+                    .disabled(model.neighbourRequest != nil || !model.canNavigate || !model.hasNode || model.page != .settings)
                 Button("Read Settings") { model.read(resume: model.phase == .partial || model.phase == .paused) }
                     .keyboardShortcut("r")
-                    .disabled(!model.canNavigate || model.page != .settings)
+                    .disabled(model.neighbourRequest != nil || !model.canNavigate || model.page != .settings)
             }
         }
 

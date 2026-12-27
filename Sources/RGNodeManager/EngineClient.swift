@@ -19,6 +19,9 @@ struct EngineCommand: Encodable, Sendable {
     var signature: Data?
     var reviewedRoute: FirmwareRoute?
     var radioPacing: Bool?
+    var replaceUpdateID: String?
+    var table: String?
+    var offset: Int?
     var keys: [String]?
     var values: [String: String]?
 }
@@ -38,6 +41,8 @@ struct EngineReply: Decodable, Sendable {
     var telemetry: [String: Int64]?
     var duration: Double?
     var batteryPercent: Double?
+    var nodeIdentity: String?
+    var neighbours: NeighbourPage?
 }
 
 enum EngineFailure: LocalizedError {

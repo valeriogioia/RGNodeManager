@@ -8,6 +8,7 @@ from unittest.mock import Mock, patch
 from RNS.vendor import umsgpack
 import engine
 import telemetry
+from test_neighbours import NEIGHBOURS
 
 # Regenerate with python3 tools/gen_vectors.py.
 TELEMETRY = {
@@ -202,6 +203,78 @@ class TransactionTests(unittest.TestCase):
         self.advance(0.25)
         self.assertEqual(self.request()["event"], "done")
         self.assertEqual(self.send.call_count, 3)
+
+    def request_page(self, table="direct", offset=0):
+        """Ask for one neighbours page through the same session and signed transport."""
+        request = dict(op="neighbours", node=self.session.node.hash.hex(), table=table, offset=offset)
+        return engine.execute(self.session, request, self.session.cancelled, self.session.progress)
+
+    def test_page_authentication(self):
+        """Skip unrelated, unsigned, late and replayed replies before accepting one matching page."""
+        fields = {0xFB: b"rgnb", 0xFC: NEIGHBOURS["relayed"]}
+
+        def replies():
+            """Exercise the node and timestamp checks before parsing a table."""
+            self.deliver(fields=fields, source_hash=b"other")
+            self.deliver(fields=fields, destination_hash=b"other")
+            self.deliver(fields=fields, signature_validated=False)
+            self.deliver(fields=fields, timestamp=TIMESTAMP - 0.1)
+            self.deliver(fields=fields, timestamp=TIMESTAMP + 60)
+            self.deliver(fields={0xFB: b"rgnb", 0xFC: NEIGHBOURS["direct"]})
+            self.deliver(fields={0xFB: b"rgnb", 0xFC: bytes.fromhex("12002000")})
+            self.deliver()
+            self.advance(1.25)
+            self.deliver(fields=fields, timestamp=TIMESTAMP + 0.5)
+
+        self.send.side_effect = replies
+        result = self.request_page("relayed", 5)
+        self.session._packet.assert_called_once_with({0xFB: b"rgnb", 0xFC: bytes([2, 5])})
+        self.assertEqual(result["event"], "done")
+        self.assertEqual(result["duration"], 1.25)
+        self.assertEqual(result["neighbours"]["entries"][0]["last"], TIMESTAMP - 4.5)
+        self.assertEqual(self.session.progress.call_args.kwargs["step"], 1)
+        self.deliver(fields=fields)
+        self.assertIsNone(self.session.pending_telemetry)
+        self.assertFalse(self.session.replies)
+
+    def test_shared_rate_limit(self):
+        """Every page shares the ordinary per-node minute, including the time spent awaiting a reply."""
+        self.send.side_effect = self.deliver
+        self.assertEqual(self.request()["event"], "done")
+        self.advance(59.75)
+        self.assertIn("60 seconds", self.request_page()["message"])
+        self.advance(0.25)
+
+        def reply():
+            """Wait until a slow first page arrives."""
+            self.advance(15)
+            self.deliver(fields={0xFB: b"rgnb", 0xFC: NEIGHBOURS["direct"]})
+
+        self.send.side_effect = reply
+        self.assertEqual(self.request_page()["event"], "done")
+        self.advance(59)
+        self.assertIn("60 seconds", self.request()["message"])
+        self.assertIn("60 seconds", self.request_page("relayed", 5)["message"])
+        self.advance(1)
+        self.send.side_effect = lambda: self.deliver(fields={0xFB: b"rgnb", 0xFC: NEIGHBOURS["relayed"]})
+        self.assertEqual(self.request_page("relayed", 5)["event"], "done")
+        self.assertEqual(self.send.call_count, 3)
+
+    def test_page_failures(self):
+        """Distinguish an invalid signed reply, cancellation and radio silence, never inferring setup."""
+        self.send.side_effect = lambda: self.deliver(fields={0xFB: b"rgnb", 0xFC: bytes.fromhex("11001000")})
+        self.assertIn("Malformed", self.request_page()["message"])
+        self.advance(60)
+        self.send.side_effect = self.session.cancelled.set
+        self.assertIn("cancelled", self.request_page()["message"])
+        self.session.cancelled.clear()
+        self.assertIn("60 seconds", self.request()["message"])
+        self.advance(60)
+        self.send.side_effect = None
+        self.assertIn("Timed out", self.request_page()["message"])
+        self.assertEqual(self.now, 240)
+        self.assertEqual(self.send.call_count, 3)
+        self.assertIsNone(self.session.pending_telemetry)
 
     def test_timeout_without_retry(self):
         """Start the two-minute window at transmission, independently of discovery time."""
