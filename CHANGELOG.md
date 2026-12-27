@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.6.0 - 2026-12-27
+
 ### Radio neighbours
 
 With RGNode 2.0.11 or later, enable Radio neighbours from Telemetry → Setup and review the change before sending. See direct and relayed LoRa and Bluetooth observations in a searchable list or a zoomable topology. Quick and Full share the one-minute telemetry interval. A previous local snapshot stays available while new pages arrive.
