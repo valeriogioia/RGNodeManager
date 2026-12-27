@@ -20,6 +20,7 @@ from RNS.Interfaces.TCPInterface import TCPClientInterface
 from RNS.vendor.configobj import ConfigObj
 import firmware
 import firmware_bundle
+from firmware_pacing import Radio
 import protocol
 import telemetry
 
@@ -158,8 +159,16 @@ class Session:
             raise EngineError("Invalid app storage location.")
         if any((storage / name).is_symlink() for name in ("reticulum", "lxmf")):
             raise EngineError("Invalid app storage directory.")
-        self.tcp = request["link"]["mode"] == "TCP servers"
-        self.runtime = connect(storage, request["link"])
+        link = request["link"]
+        self.mode = link["mode"]
+        self.tcp = self.mode == "TCP servers"
+        self.runtime = connect(storage, link)
+        self.usb_radio = None
+        if self.mode == "LoRa USB":
+            self.usb_radio = Radio(int(link["usbSF"].removeprefix("SF")),
+                                   int(Decimal(link["usbBW"].removesuffix(" kHz")) * 1000),
+                                   int(link["usbCR"].removeprefix("4/")))
+        self.radio_settings = {}
         self.router = LXMF.LXMRouter(identity=self.identity, storagepath=str(storage), autopeer=False)
         self.local = self.router.register_delivery_identity(self.identity, display_name="RGNode Manager")
         self.arrived = threading.Condition()
@@ -239,6 +248,8 @@ class Session:
                 if node.hash != key:
                     raise EngineError("The node identity does not match the LXMF address.")
                 with self.arrived:
+                    if self.node is None or self.node.hash != key:
+                        self.radio_settings = {}
                     self.node = node
                     self.replies.clear()
                 return
@@ -273,9 +284,7 @@ class Session:
             raise EngineError("The request does not fit in one RGNode packet.")
         if data[0] in (firmware.OFFER, firmware.DATA, firmware.DATA | firmware.REPORT,
                        firmware.ACTIVATE, firmware.CONFIRM):
-            direct = self._direct_tcp()
-            if direct is None or not direct.online:
-                raise protocol.ProtocolError(firmware.DIRECT_REQUIRED)
+            firmware.require_route(self.firmware_route())
         self._packet({TYPE_FIELD: CUSTOM_TYPE, DATA_FIELD: data}).send()
 
     def _packet(self, fields):
@@ -318,6 +327,28 @@ class Session:
         finally:
             with self.arrived:
                 self.pending_telemetry = None
+
+    def firmware_route(self):
+        """Report only the Mac's first interface and RNS hop count, never an address."""
+        key = self.node.hash
+        interface = RNS.Transport.next_hop_interface(key)
+        hops = RNS.Transport.hops_to(key)
+        if (interface is None or not interface.online or not RNS.Transport.has_path(key)
+                or type(hops) is not int or not 0 <= hops <= 255):
+            return dict(connection="unknown", hops=0)
+        if self.mode == "Local instance":
+            connection = "local"
+        elif self.mode == "LoRa USB":
+            connection = "lora"
+        elif isinstance(interface, TCPClientInterface):
+            connection = "tcp"
+        else:
+            connection = "reticulum"
+        return dict(connection=connection, hops=hops)
+
+    def firmware_radio(self):
+        """Prefer the transmitting USB modem. A remote board can only suggest last-hop timing."""
+        return self.usb_radio or Radio.from_settings(self.radio_settings)
 
     def _direct_tcp(self):
         """Use fast checks only for the selected destination on a one-hop TCP path."""
@@ -435,6 +466,10 @@ def execute(session, request, cancelled, progress):
             values = protocol.read(request.get("keys"), session.ask, progress)
         else:
             values = protocol.apply(request["values"], session.ask, progress)
+        # Retain only validated modem parameters in memory, scoped to this destination.
+        for field in ("sf", "bw", "cr", "air15", "air60", "airTransit"):
+            if field in values:
+                session.radio_settings[field] = values[field]
         return {"event": "done", "values": values}
     except (EngineError, protocol.ProtocolError) as error:
         return {"event": "error", "message": str(error)}

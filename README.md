@@ -117,11 +117,12 @@ Some firmware versions omit fields. A node may also alternate radio and network 
 ## Update the firmware on your node
 
 1. Open a Heltec V4 or V4 R8 node, finish or stop reading settings and resolve any pending edits. Choose **Firmware update…** in the sidebar. Manager reads signed firmware information and checks [official RGNode releases](https://github.com/lucamartinetti/RGNode/releases). Checking does not change the board.
-2. Review the installed and available versions and the release notes. Installing requires a direct connection to the board’s **Local TCP Server** and internet access on the Mac. Manager only offers an update when it can identify the installed image and verify both official app images.
-3. Choose **Install** and confirm **Install and Restart**. The first time, select your encrypted release key and enter its passphrase if Manager only has the public key. Select **Save signing key in Keychain on this Mac** to skip this step next time. The board must already trust that release key. Telemetry reporting can stay off.
-4. Keep the Mac and board powered and Manager open. The app signs and sends the difference via LXMF. Before the restart you can stop and resume the same update by selecting it again. The board restarts into a 15-minute trial. Manager checks the self-test, confirms the new firmware and verifies the installed image. An unconfirmed trial rolls back. If the result is uncertain, check the installed version again.
+2. Review the versions, release notes and route. You can install over any working Reticulum path, including a relay, a local instance or LoRa USB. The Mac needs internet access to download both official images. Manager checks the installed image and verifies the downloads.
+3. Check the hop count. **First hop TCP · 2 hops** means the Mac reaches a TCP server first. The next hop could use radio. Leave **Slow down for LoRa** on if any hop may use radio. Manager pauses between packets so a relay can keep up. Radio transfers can take hours. Turn this off only when you know the entire path uses IP. Direct TCP and USB radio connections use automatic timing.
+4. Choose **Install** and confirm **Install and Restart**. The first time, select your encrypted release key and enter its passphrase if Manager only has the public key. Select **Save signing key in Keychain on this Mac** to skip this step next time. The board must already trust that release key. Telemetry reporting can stay off.
+5. Keep the Mac and board powered and Manager open. The app signs and sends the difference via LXMF. Before the restart you can stop and resume the same update by selecting it again. The board restarts into a 15-minute trial. Manager checks the self-test, confirms the new firmware and verifies the installed image. An unconfirmed trial rolls back. If the result is uncertain, check the installed version again.
 
-![Firmware check on a sample Heltec V4 node](docs/screenshots/Firmware.png)
+![Firmware check on a sample Heltec V4 node reached over two hops](docs/screenshots/Firmware.png)
 
 The update option is for board firmware. Downloading a new version of RGNode Manager leaves your board unchanged.
 

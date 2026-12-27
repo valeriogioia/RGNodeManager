@@ -1,14 +1,69 @@
 import CryptoKit
 import Foundation
 
-/// Signed status and image information from the selected LXMF peer.
+/// The first interface and total Reticulum hops observed by the Mac.
+struct FirmwareRoute: Codable, Equatable, Sendable {
+    enum Connection: String, Codable, Sendable {
+        case tcp, local, lora, reticulum, unknown
+    }
+
+    let hops: UInt8
+    let connection: Connection
+
+    var available: Bool { connection != .unknown }
+    var indirect: Bool { available && hops > 1 }
+    var canChoosePacing: Bool {
+        switch connection {
+        case .tcp: hops != 1
+        case .local, .reticulum: true
+        case .lora, .unknown: false
+        }
+    }
+
+    var label: String {
+        let name: String
+        switch connection {
+        case .tcp: name = hops == 1 ? "Direct TCP" : (indirect ? "First hop TCP" : "TCP")
+        case .local: name = "Local instance"
+        case .lora: name = "LoRa USB"
+        case .reticulum: name = "Reticulum"
+        case .unknown: return "Route unavailable"
+        }
+        return "\(name) · \(hops) \(hops == 1 ? "hop" : "hops")"
+    }
+
+    var warning: String? {
+        switch connection {
+        case .unknown: return "No active route. Check the connection and try again."
+        case .lora:
+            return indirect ? "Indirect route over LoRa. Transfers can take hours."
+                : "Manager spaces out packets so the radio can keep up. Transfers can take hours."
+        default:
+            if indirect { return "Indirect route. Later hops may use radio." }
+            return canChoosePacing ? "Manager cannot tell whether this route uses radio." : nil
+        }
+    }
+}
+
+/// Signed image information from the selected LXMF peer, paired with a local route observation.
 struct FirmwareInfo: Decodable, Sendable {
     let board: String
     let imageSize: Int
     let imageHash: String
     let sequence: UInt32
     let state: Int
-    let directTCP: Bool
+    var route: FirmwareRoute
+    var radioInterval: Double?
+
+    /// Explain how long the sender will leave a radio relay to forward a firmware piece.
+    var radioDelay: String {
+        guard let seconds = radioInterval, seconds.isFinite, seconds > 0 else {
+            return "Pauses between packets so a radio relay can keep up."
+        }
+        let minutes = seconds >= 60
+        let amount = (minutes ? seconds / 60 : seconds).formatted(.number.precision(.fractionLength(0...1)))
+        return "Waits about \(amount) \(minutes ? "min" : "s") between packets so a radio relay can keep up."
+    }
 
     var boardName: String {
         switch board {
@@ -45,13 +100,13 @@ struct FirmwarePatch: Decodable, Sendable {
 /// Keep the node, base, destination and sequence together for one explicit install action.
 struct FirmwarePlan: Sendable {
     let node: String
-    let info: FirmwareInfo
+    var info: FirmwareInfo
     let current: FirmwareAsset
     let latest: FirmwareAsset
 
     var available: Bool { current != latest }
     var canInstall: Bool {
-        available && info.directTCP && info.sequence < UInt32.max && (try? info.checkState()) != nil
+        available && info.route.available && info.sequence < UInt32.max && (try? info.checkState()) != nil
     }
 
     /// Construct a canonical MessagePack map locally. The helper cannot ask to sign arbitrary data.
@@ -133,5 +188,17 @@ struct FirmwareState {
     var message = "Connecting to Reticulum…"
     var fraction: Double?
     var stopping = false
+    var radioPacing = true
     var busy: Bool { phase == .checking || phase == .installing }
+    var canRetryCheck: Bool { phase == .failed || (phase == .reviewed && plan?.info.route.available == false) }
+
+    /// Keep a pacing override local to the reviewed route and retain progress across route changes.
+    mutating func applyProgress(_ reply: EngineReply) {
+        if let message = reply.message { self.message = message }
+        if let fraction = reply.fraction, (0...1).contains(fraction) { self.fraction = fraction }
+        if let route = reply.route, plan?.info.route != route {
+            plan?.info.route = route
+            radioPacing = true
+        }
+    }
 }

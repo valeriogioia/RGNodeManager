@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Firmware updates over Reticulum
+
+Install board firmware over a relay, a shared Reticulum instance or LoRa USB as well as direct TCP. The firmware window shows the hop count and first connection, warns about indirect routes and explains the delay between radio packets. Long transfers can continue while making progress. Firmware signing, user confirmation and trial rollback remain in place.
+
 ## 0.5.0 - 2026-12-21
 
 ### Telemetry

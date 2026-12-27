@@ -692,14 +692,13 @@ extension Manager {
     /// Apply only progress from the active firmware request. Keep the last known transfer percentage.
     private func firmwareProgress(_ reply: EngineReply) {
         guard firmwareBusy else { return }
-        if let message = reply.message { firmware.message = message }
-        if let fraction = reply.fraction, (0...1).contains(fraction) { firmware.fraction = fraction }
+        firmware.applyProgress(reply)
     }
 
     /// Check a selected node on demand without unlocking its release key or changing its settings.
     func checkFirmware() {
         guard let identity, page == .settings, hasNode, firmwareTask == nil,
-              canNavigate || (panel == .firmware && firmware.phase == .failed) else { return }
+              canNavigate || (panel == .firmware && firmware.canRetryCheck) else { return }
         firmware = FirmwareState()
         panel = .firmware
         let destination = node.id
@@ -731,12 +730,14 @@ extension Manager {
         }
     }
 
-    /// Sign a single reviewed candidate. Only the signature and public key cross the Reticulum pipe.
+    /// Bind the pacing choice to the reviewed route. Keep the signing key on this side of the pipe.
     private func authorize(_ plan: FirmwarePlan, patch: FirmwarePatch) async throws -> EngineCommand? {
         let bytes = try plan.signingBytes(patch)
         guard let key = try await firmwareSigningKey() else { return nil }
-        return try EngineCommand(op: "firmwareInstall", node: plan.node, publicKey: key.publicKey.rawRepresentation,
-                                 signature: key.signature(for: bytes))
+        return try EngineCommand(
+            op: "firmwareInstall", node: plan.node, publicKey: key.publicKey.rawRepresentation,
+            signature: key.signature(for: bytes), reviewedRoute: plan.info.route,
+            radioPacing: !plan.info.route.canChoosePacing || firmware.radioPacing)
     }
 
     /// Bind the install to the reviewed release and keep the Mac awake through the trial.
@@ -767,7 +768,8 @@ extension Manager {
                 received = []
                 unsupported = []
                 phase = .idle
-                _ = try await engine.request(command, seconds: 5400, update: firmwareProgress)
+                // Allow long radio transfers while bounding silence from the helper to 90 minutes.
+                _ = try await engine.request(command, seconds: 90 * 60, update: firmwareProgress)
                 firmware.phase = .complete
             } catch {
                 firmware.phase = .failed

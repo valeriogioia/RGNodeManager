@@ -84,7 +84,7 @@ class BundleTests(unittest.TestCase):
         self.request = dict(op="firmwarePrepare", id=identifier, node="example", board="heltec_v4",
                             sourceDigest=bundle.digest(self.base).hex(), targetDigest=bundle.digest(self.target).hex(),
                             tag="v2.0.10", sequence=2)
-        self.info = dict(board="heltec_v4", sequence=1, state=0, directTCP=True,
+        self.info = dict(board="heltec_v4", sequence=1, state=0, route={"connection": "tcp", "hops": 2},
                          imageHash=self.request["sourceDigest"][:16], imageSize=len(self.base))
 
     def prepare(self):
@@ -125,9 +125,10 @@ class BundleTests(unittest.TestCase):
             install.assert_called_once()
 
     def test_refuse_wrong_base_or_asset(self):
-        """Reject a changed node, indirect route, malformed app, symlink or unrelated image."""
+        """Reject a changed node, missing route, malformed app, symlink or unrelated image."""
         original = self.info
-        for changes in (dict(imageHash="00" * 8), dict(board="heltec_v4_r8"), dict(directTCP=False),
+        for changes in (dict(imageHash="00" * 8), dict(board="heltec_v4_r8"),
+                        dict(route={"connection": "unknown", "hops": 0}),
                         dict(sequence=2), dict(imageSize=0), dict(state=7)):
             self.info = original | changes
             self.assertEqual(self.prepare()["event"], "error")
@@ -154,9 +155,40 @@ class BundleTests(unittest.TestCase):
             bundle.delta(self.base, self.target, self.session.cancelled)
 
     def test_recheck_route_at_transmission(self):
-        """Prevent command retries from moving firmware traffic onto another interface."""
+        """Reject a vanished route before a mutation, including an automatic retry."""
         session = engine.Session.__new__(engine.Session)
-        session._direct_tcp = Mock(return_value=None)
+        session.firmware_route = Mock(return_value={"connection": "unknown", "hops": 0})
         for kind in (1, 2, 0x82, 4, 5):
             with self.assertRaises(protocol.ProtocolError):
                 session.transmit(bytes([kind]))
+
+    def test_route_metadata(self):
+        """Classify the local interface without claiming to know the rest of the route."""
+        session = engine.Session.__new__(engine.Session)
+        session.node = SimpleNamespace(hash=bytes(16))
+        transport = engine.RNS.Transport
+        interface = Mock(spec=engine.TCPClientInterface, online=True)
+        unavailable = dict(connection="unknown", hops=0)
+        with (patch.object(transport, "hops_to", return_value=2) as hops,
+              patch.object(transport, "next_hop_interface", return_value=interface) as first,
+              patch.object(transport, "has_path", return_value=True) as known):
+            session.mode = "TCP servers"
+            self.assertEqual(session.firmware_route(), dict(connection="tcp", hops=2))
+            known.return_value = False
+            self.assertEqual(session.firmware_route(), unavailable)
+            known.return_value = True
+            interface.online = False
+            self.assertEqual(session.firmware_route(), unavailable)
+            interface.online = True
+            first.return_value = None
+            self.assertEqual(session.firmware_route(), unavailable)
+            first.return_value = SimpleNamespace(online=True)
+            session.mode = "Local instance"
+            hops.return_value = 0
+            self.assertEqual(session.firmware_route(), dict(connection="local", hops=0))
+            session.mode = "LoRa USB"
+            hops.return_value = 1
+            self.assertEqual(session.firmware_route(), dict(connection="lora", hops=1))
+            for invalid in (-1, 256, None, True):
+                hops.return_value = invalid
+                self.assertEqual(session.firmware_route(), unavailable)

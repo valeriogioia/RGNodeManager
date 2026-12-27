@@ -115,8 +115,8 @@ def prepare(session, request, progress):
     source = request["sourceDigest"]
     target = request["targetDigest"]
     tag = request["tag"]
-    if not info["directTCP"]:
-        raise protocol.ProtocolError(firmware.DIRECT_REQUIRED)
+    firmware.require_route(info["route"])
+    progress(route=info["route"])
     if (info["board"] not in ("heltec_v4", "heltec_v4_r8") or info["board"] != request["board"]
             or info["state"] not in (0, 1, 2, 3, 4, 5, 8) or info["sequence"] + 1 != request["sequence"]
             or info["sequence"] >= 0xffffffff or info["imageHash"] != source[:16]
@@ -152,4 +152,5 @@ def send(session, request, progress, candidate):
     fields = candidate.fields
     manifest = candidate.verified_manifest(base64.b64decode(request["publicKey"], validate=True),
                                            base64.b64decode(request["signature"], validate=True))
-    firmware.install(session, progress, manifest, candidate.payload, fields[3], fields[2], fields[6], fields[5])
+    firmware.install(session, progress, manifest, candidate.payload, fields[3], fields[2], fields[6], fields[5],
+                     reviewed_route=request.get("reviewedRoute"), radio_pacing=request.get("radioPacing", True))

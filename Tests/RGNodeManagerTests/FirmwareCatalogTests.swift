@@ -120,7 +120,7 @@ private func resolveFirmware(_ rows: [[String: Any]], board: String = "heltec_v4
     let rows = [firmwareRow("v2.0.7", data: baseImage), firmwareRow("v2.0.10", data: targetImage)]
     let (base, latest) = try resolveFirmware(rows)
     let info = FirmwareInfo(board: base.board, imageSize: base.size, imageHash: String(base.digest.prefix(16)),
-                            sequence: 255, state: 0, directTCP: true)
+                            sequence: 255, state: 0, route: FirmwareRoute(hops: 1, connection: .tcp))
     let plan = FirmwarePlan(node: "example", info: info, current: base, latest: latest)
     for (size, count, hash) in [
         (250, 16, "ea2e161f1596274abf8f83b48c5971218412cb29bcb1eafc0cc9cfb0ea53da77"),
@@ -137,20 +137,101 @@ private func resolveFirmware(_ rows: [[String: Any]], board: String = "heltec_v4
     #expect(!current.canInstall)
 }
 
-/// A firmware trial, settings transaction, indirect route or exhausted sequence prevents another install.
+/// A firmware trial, settings transaction, missing route or exhausted sequence prevents another install.
 @Test func firmwarePrerequisites() throws {
     let rows = [firmwareRow("v2.0.7", data: baseImage), firmwareRow("v2.0.10", data: targetImage)]
     let (base, latest) = try resolveFirmware(rows)
     for state in [6, 7, 9, 10, 11] {
         let info = FirmwareInfo(board: base.board, imageSize: base.size, imageHash: String(base.digest.prefix(16)),
-                                sequence: 1, state: state, directTCP: true)
+                                sequence: 1, state: state, route: FirmwareRoute(hops: 2, connection: .tcp))
         #expect(throws: EngineFailure.self) { try info.checkState() }
         #expect(!FirmwarePlan(node: "example", info: info, current: base, latest: latest).canInstall)
     }
-    for (direct, sequence) in [(true, UInt32.max), (false, UInt32(1))] {
+    let direct = FirmwareRoute(hops: 1, connection: .tcp)
+    let missing = FirmwareRoute(hops: 0, connection: .unknown)
+    for (route, sequence) in [(direct, UInt32.max), (missing, UInt32(1))] {
         let info = FirmwareInfo(board: base.board, imageSize: base.size, imageHash: String(base.digest.prefix(16)),
-                                sequence: sequence, state: 0, directTCP: direct)
+                                sequence: sequence, state: 0, route: route)
         let plan = FirmwarePlan(node: "example", info: info, current: base, latest: latest)
         #expect(!plan.canInstall)
+        #expect(FirmwareState(phase: .reviewed, plan: plan).canRetryCheck == (route == missing))
     }
+}
+
+/// A known path allows installation. The route and pacing do not change signed firmware bytes.
+@Test func firmwareRoutes() throws {
+    let (base, latest) = try resolveFirmware([firmwareRow("v2.0.7", data: baseImage), firmwareRow("v2.0.10", data: targetImage)])
+    let patch = FirmwarePatch(payloadSize: 200, patchSize: 256, blocks: Data(count: 16))
+    var signed = Set<Data>()
+    for (route, label, choice, warning) in [
+        (FirmwareRoute(hops: 0, connection: .tcp), "TCP · 0 hops", true, true),
+        (FirmwareRoute(hops: 1, connection: .tcp), "Direct TCP · 1 hop", false, false),
+        (FirmwareRoute(hops: 2, connection: .tcp), "First hop TCP · 2 hops", true, true),
+        (FirmwareRoute(hops: 0, connection: .local), "Local instance · 0 hops", true, true),
+        (FirmwareRoute(hops: 1, connection: .lora), "LoRa USB · 1 hop", false, true),
+        (FirmwareRoute(hops: 4, connection: .lora), "LoRa USB · 4 hops", false, true),
+        (FirmwareRoute(hops: 3, connection: .reticulum), "Reticulum · 3 hops", true, true),
+    ] {
+        let info = FirmwareInfo(board: base.board, imageSize: base.size, imageHash: String(base.digest.prefix(16)),
+                                sequence: 1, state: 0, route: route)
+        let plan = FirmwarePlan(node: "example", info: info, current: base, latest: latest)
+        #expect(plan.canInstall)
+        #expect(route.label == label)
+        #expect(route.canChoosePacing == choice)
+        #expect((route.warning != nil) == warning)
+        if route.hops > 1 { #expect(route.warning?.contains("Indirect") == true) }
+        signed.insert(try plan.signingBytes(patch))
+    }
+    #expect(signed.count == 1)
+}
+
+/// Route-only progress may arrive between block reports or while waiting for the node to restart.
+@Test func firmwareRouteChanges() throws {
+    let (base, latest) = try resolveFirmware([firmwareRow("v2.0.7", data: baseImage), firmwareRow("v2.0.10", data: targetImage)])
+    let reviewed = FirmwareRoute(hops: 2, connection: .tcp)
+    let info = FirmwareInfo(board: base.board, imageSize: base.size, imageHash: String(base.digest.prefix(16)),
+                            sequence: 1, state: 0, route: reviewed)
+    let plan = FirmwarePlan(node: "example", info: info, current: base, latest: latest)
+    var state = FirmwareState(phase: .installing, plan: plan)
+    #expect(state.radioPacing)
+    state.radioPacing = false
+    state.applyProgress(EngineReply(id: "test", event: "progress", message: "Sending", fraction: 0.3, route: reviewed))
+    #expect(!state.radioPacing)
+    let event = #"{"id":"test","event":"progress","route":{"hops":3,"connection":"tcp"}}"#
+    state.applyProgress(try JSONDecoder().decode(EngineReply.self, from: Data(event.utf8)))
+    #expect(state.plan?.info.route == FirmwareRoute(hops: 3, connection: .tcp))
+    #expect(state.radioPacing)
+    #expect(state.message == "Sending" && state.fraction == 0.3)
+    #expect(plan.info.route == reviewed)
+    state.applyProgress(EngineReply(id: "test", event: "progress", fraction: 1.5))
+    #expect(state.plan?.info.route.hops == 3 && state.fraction == 0.3)
+}
+
+/// Reject negative, oversized or unrecognized route metadata from the engine.
+@Test func firmwareRouteIPC() throws {
+    let route = FirmwareRoute(hops: 2, connection: .tcp)
+    let install = EngineCommand(op: "firmwareInstall", reviewedRoute: route, radioPacing: false)
+    let data = try JSONEncoder().encode(install)
+    let request = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
+    let metadata = try #require(request["reviewedRoute"] as? [String: Any])
+    #expect(metadata["connection"] as? String == "tcp")
+    #expect(metadata["hops"] as? Int == 2)
+    #expect(request["radioPacing"] as? Bool == false)
+    for json in [
+        #"{"connection":"tcp","hops":-1}"#, #"{"connection":"local","hops":256}"#,
+        #"{"connection":"other","hops":1}"#, #"{"connection":"tcp"}"#,
+    ] {
+        #expect(throws: DecodingError.self) { try JSONDecoder().decode(FirmwareRoute.self, from: Data(json.utf8)) }
+    }
+}
+
+/// Show a human interval for radio relays with a safe fallback when an estimate is unavailable.
+@Test func firmwareRadioDelay() {
+    var info = FirmwareInfo(board: "heltec_v4", imageSize: 1024, imageHash: "abcd", sequence: 1, state: 0,
+                            route: FirmwareRoute(hops: 2, connection: .tcp))
+    #expect(info.radioDelay.contains("Pauses"))
+    info.radioInterval = 14
+    #expect(info.radioDelay.contains("14 s"))
+    info.radioInterval = 120
+    #expect(info.radioDelay.contains("2 min"))
 }
