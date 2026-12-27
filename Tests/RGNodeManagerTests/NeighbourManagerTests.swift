@@ -359,3 +359,25 @@ private func tablePage(
     let merged = [hash: "Announced"].merging(local) { _, saved in saved }
     #expect(merged[hash] == "Local" && merged[address] == nil)
 }
+
+/// Count each identity once across media and routes, and distinguish scheduled checks from work in progress.
+@Test func neighbourRefreshLanguage() {
+    var request = NeighbourRequest(node: "node", updater: "updater", full: true)
+    request.waiting = true
+    #expect(request.headline(after: nil) == "Waiting to check for nearby nodes")
+    request.table = "relayed"
+    let empty = NeighbourSnapshot(direct: tablePage("direct", []))
+    #expect(request.headline(after: empty) == "Your node hasn’t heard any neighbours directly.")
+    var snapshot = NeighbourSnapshot(direct: tablePage("direct", [heard(1), heard(1, bluetooth: true)]))
+    #expect(request.headline(after: snapshot) == "Your node heard 1 neighbour directly.")
+    #expect(request.nextCheck(in: 51) == "Checking for neighbours heard through a relay in 51 seconds.")
+    snapshot.relayed = tablePage("relayed", [heard(1, relay: 2), heard(3, relay: 2)])
+    #expect(request.headline(after: snapshot) == "Found 2 neighbours so far.")
+    request.table = "direct"
+    request.offset = 2
+    #expect(request.nextCheck(in: 1) == "Checking for more direct neighbours in 1 second.")
+    request.waiting = false
+    #expect(request.headline(after: snapshot) == "Checking for more direct neighbours…")
+    request.stopping = true
+    #expect(request.headline(after: snapshot) == "Stopping the neighbour check…")
+}

@@ -9,17 +9,13 @@ struct NeighbourProgress: View {
             HStack(spacing: 12) {
                 ProgressView().controlSize(.small)
                 VStack(alignment: .leading, spacing: 4) {
-                    let table = request.table == "direct" ? "Heard directly" : "Heard through a relay"
-                    let count = m.neighbourLog.partial?.count ?? 0
-                    let action = request.waiting ? "Next" : "Reading"
-                    Text("\(action) · \(table) · \(count) total received").fontWeight(.semibold)
+                    Text(request.headline(after: m.neighbourLog.partial)).fontWeight(.semibold)
                     if request.waiting && !request.stopping {
                         TimelineView(.periodic(from: .now, by: 1)) { tick in
                             let seconds = TelemetrySchedule.cooldown(for: m.node, now: tick.date)
-                            Text("Next request in \(seconds) s · One reply per minute, shared with telemetry.")
-                                .monospacedDigit()
+                            Text(request.nextCheck(in: seconds)).monospacedDigit()
                         }
-                    } else {
+                    } else if !request.stopping {
                         Text(request.message)
                     }
                 }.accessibilityElement(children: .combine)

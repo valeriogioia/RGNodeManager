@@ -4,7 +4,7 @@
 
 ### Automatic radio neighbour names
 
-Search the list and topology by the names that identities, relays and devices publish through LXMF. Manager keeps your saved names first and looks up missing names automatically over Reticulum while you view Neighbours. The hash stays available even if a node publishes no name.
+Search the list and topology by the names that identities, relays and devices publish through LXMF. Manager keeps your saved names first and looks up missing names automatically over Reticulum while you view Neighbours. The hash stays available even if a node publishes no name. During a refresh, see how many distinct neighbours the node heard and when the next check starts.
 
 ## 1.0.0 - 2026-12-27
 
