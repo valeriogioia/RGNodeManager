@@ -217,6 +217,79 @@ class FirmwareTests(unittest.TestCase):
         self.assertEqual(session.sent[3:5], [bytes.fromhex("82ba7816bf0001027a")] * 2)
         self.assertEqual([x.args[0] for x in session.cancelled.wait.call_args_list[:3]], [0.05, 0.05, 0.10])
 
+    def test_transfer_speed_recovers_after_a_retry(self):
+        """One repeated block must not leave the rest of a TCP transfer at reduced speed."""
+        def partial(block):
+            """Leave only the final piece of each full block outstanding."""
+            return FIRMWARE["receiving"][:12] + struct.pack(">HHI", block, 0x7fff, 2)
+
+        session = Session(partial(0), "original", None, partial(0), partial(1), partial(2), "ready", *FINISH)
+        session.install(payload=bytes(3 * firmware.BLOCK))
+        packets = [packet for packet in session.sent if packet[0] == firmware.DATA | firmware.REPORT]
+        self.assertEqual([int.from_bytes(packet[5:7], "big") for packet in packets], [0, 0, 1, 2])
+        self.assertEqual([call.args[0] for call in session.cancelled.wait.call_args_list[:4]],
+                         [0.05, 0.1, 0.05, 0.05])
+
+    def test_explicit_replacement(self):
+        """A reviewed old ID allows one fresh offer, never a cancel or an unverified activation."""
+        for state in (firmware.OFFERED, firmware.RECEIVING):
+            paused = struct.pack(">BBBBI4sHHI", 16, state, 0, 4, 1, b"prev", 256, 1, 1)
+            session = Session(paused, "original")
+            with self.subTest(state=state), self.assertRaisesRegex(protocol.ProtocolError, "different update"):
+                session.install()
+            self.assertEqual(session.sent, [FIRMWARE["status"], FIRMWARE["info"]])
+            session = Session(paused, "original", "receiving", "ready", *FINISH)
+            session.install(replace_update_id=b"prev".hex())
+            self.assertEqual(session.sent, [FIRMWARE[key] for key in (
+                "status", "info", "offer", "piece", "activate", "status", "info", "confirm", "status", "info",
+            )])
+
+    def test_replacement_manifest_can_span_packets(self):
+        """Resume at a partial offset only after the new manifest ID has been acknowledged."""
+        paused = struct.pack(">BBBBI4sHHI", 16, 1, 0, 4, 1, b"prev", 256, 0, 1)
+        manifest = b"m" * 520
+        update = hashlib.sha256(manifest).digest()[:4]
+        partial = struct.pack(">BBBBI4sHHI", 16, 1, 0, 4, 1, update, 256, 0, 2)
+        session = Session(paused, "original", partial, InterruptedError())
+        with self.assertRaisesRegex(protocol.ProtocolError, "No activation"):
+            session.install(manifest=manifest, replace_update_id=b"prev".hex())
+        for packet, offset, ticket in zip(session.sent[2:], (0, 256, 512, 256, 512), (1, 1, 1, 2, 2), strict=True):
+            self.assertEqual(packet, struct.pack(">B4sHHI", 1, update, 520, offset, ticket)
+                             + manifest[offset:offset + 256])
+
+    def test_replacement_requires_exact_paused_id(self):
+        """A malformed confirmation, different update, active build or changed image blocks the offer."""
+        for invalid in ("", "123", "AABBCCDD", "1234567z", "abcd12345", 12345678, True, []):
+            session = Session()
+            with self.subTest(invalid=invalid), self.assertRaises(protocol.ProtocolError):
+                session.install(replace_update_id=invalid)
+            self.assertFalse(session.sent)
+        for state in (0, 2, 4, 5, 6, 7, 8, 9, 10):
+            changed = struct.pack(">BBBBI4sHHI", 16, state, 0, 4, 1, b"prev", 0, 0, 1)
+            session = Session(changed, "original")
+            with self.subTest(state=state), self.assertRaises(protocol.ProtocolError):
+                session.install(replace_update_id=b"prev".hex())
+            self.assertTrue(all(packet[0] in (3, 7) for packet in session.sent))
+        for identifier, reason, sequence in ((b"else", 0, 1), (b"prev", 14, 1), (b"prev", 0, 2)):
+            changed = struct.pack(">BBBBI4sHHI", 16, 3, reason, 4, sequence, identifier, 0, 0, 1)
+            session = Session(changed, "original" if sequence == 1 else "installed")
+            with self.subTest(identifier=identifier, reason=reason), self.assertRaises(protocol.ProtocolError):
+                session.install(replace_update_id=b"prev".hex())
+            self.assertEqual(session.sent, [FIRMWARE["status"], FIRMWARE["info"]])
+
+    def test_no_second_replacement(self):
+        """Require the new ID through activation even after an apparent successful replacement."""
+        paused = struct.pack(">BBBBI4sHHI", 16, 3, 0, 4, 1, b"prev", 0, 0, 1)
+        for state, reason, identifier in ((3, 2, b"prev"), (1, 13, b"else"), (5, 0, b"else"),
+                                          (0, 0, bytes(4)), (8, 1, bytes(4))):
+            changed = struct.pack(">BBBBI4sHHI", 16, state, reason, 4, 1, identifier, 0, 0, 2)
+            for received in ([], ["receiving"]):
+                session = Session(paused, "original", *received, changed)
+                with self.subTest(state=state, received=received), self.assertRaises(protocol.ProtocolError):
+                    session.install(replace_update_id=b"prev".hex())
+                expected = ["status", "info", "offer"] + (["piece"] if received else [])
+                self.assertEqual(session.sent, [FIRMWARE[key] for key in expected])
+
     def test_manifest_resume_and_missing_report(self):
         """Recover from a lost report and honor an authenticated partial manifest."""
         manifest = b"m" * 520

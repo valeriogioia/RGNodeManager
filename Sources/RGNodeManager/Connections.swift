@@ -39,7 +39,7 @@ struct ServerRow: View {
             Entry(title: "Port", text: $server.port, hint: "4242", invalid: !portValid).frame(width: 82)
             TestIndicator(result: result).frame(width: 150, alignment: .leading)
             Action("Test", "", .outline, 32) { m.test(server) }
-                .disabled(!server.valid || result == .testing || !m.canNavigate).frame(width: 66)
+                .disabled(!server.valid || result == .testing || !m.canNavigate || m.neighbourRequest != nil).frame(width: 66)
             IconTap(symbol: "trash", hint: "Remove server", color: .pale) {
                 let key = server.id
                 m.checks[key] = nil
@@ -60,7 +60,7 @@ struct Connections: View {
 
     private var busy: Bool { m.connecting || m.otherCheck == .testing }
     private var inSettings: Bool { closeSettings != nil }
-    private var canApply: Bool { !inSettings || (m.settingsConnectionActive && m.canNavigate) }
+    private var canApply: Bool { !inSettings || (m.settingsConnectionActive && m.canNavigate && m.neighbourRequest == nil) }
     private var valid: Bool {
         m.connection.valid && (m.connection.mode != .usb || ports.contains(m.connection.usb))
     }
@@ -137,6 +137,8 @@ struct Connections: View {
                 Spacer()
                 Action("Stop read", "stop", .outline, 30) { m.stopRead() }
             }
+        } else if m.neighbourRequest != nil {
+            Note("Finish or stop the neighbour refresh before testing or saving.")
         } else if m.telemetryRequest != nil {
             Note("Wait for the telemetry request to finish before testing or saving.")
         } else if !m.changes.isEmpty {

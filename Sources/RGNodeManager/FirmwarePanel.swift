@@ -106,16 +106,25 @@ struct FirmwarePanel: View {
             closeButton
             Spacer()
             if plan.canInstall {
-                Action("Install \(plan.latest.tag)…", "arrow.down.circle", .primary, 40) { confirm = true }
+                let paused = plan.info.pausedID
+                Action(paused == nil ? "Install \(plan.latest.tag)…" : "Resume update…",
+                       "arrow.down.circle", .primary, 40) { confirm = true }
                     .confirmationDialog("Install \(plan.latest.tag) on \(m.node.name)?",
                                         isPresented: $confirm, titleVisibility: .visible) {
-                        Button("Install and Restart") { m.installFirmware() }
+                        if let paused {
+                            Button("Resume or Replace and Restart", role: .destructive) {
+                                m.installFirmware(replacing: paused)
+                            }
+                        } else {
+                            Button("Install and Restart") { m.installFirmware() }
+                        }
                         Button("Cancel", role: .cancel) {}
                     } message: {
                         let route = plan.info.route
                         let radio = route.connection == .lora || (route.canChoosePacing && state.radioPacing)
                         let duration = radio ? "Radio transfers can take hours." : "The transfer may take several minutes."
-                        Text("\(duration) Manager will confirm the update after the self-test. An unconfirmed trial rolls back after 15 minutes.")
+                        let recovery = paused == nil ? "" : "The board already has an unfinished update. If its signature differs, this replaces that transfer with \(plan.latest.tag). The board can reuse matching complete blocks. "
+                        Text("\(recovery)\(duration) Manager will confirm the update after the self-test. An unconfirmed trial rolls back after 15 minutes.")
                     }
             } else if !plan.info.route.available {
                 Action("Check again", "arrow.clockwise") { m.checkFirmware() }

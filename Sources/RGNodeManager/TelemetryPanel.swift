@@ -1,9 +1,10 @@
 import SwiftUI
 
-private enum TelemetryTab: String, CaseIterable {
+enum TelemetryTab: String, CaseIterable {
     case overview = "Overview"
     case traffic = "Radio & traffic"
     case network = "Network"
+    case neighbours = "Neighbours"
     case history = "History"
     case setup = "Setup"
 }
@@ -14,6 +15,12 @@ struct TelemetryPanel: View {
     @Environment(\.managerSize) var size
     @State private var tab = TelemetryTab.overview
     @State private var historyCounter: TelemetryCounter?
+    @State private var full = false
+
+    /// A deep link into telemetry still opens on the selected node.
+    init(initialTab: TelemetryTab = .overview) {
+        _tab = State(initialValue: initialTab)
+    }
 
     private var samples: [TelemetrySample] { m.telemetryLog.address == m.node.id ? m.telemetryLog.samples : [] }
     private var last: TelemetrySample? { samples.last { $0.failure == nil } }
@@ -35,24 +42,18 @@ struct TelemetryPanel: View {
                 }
                 status
             }
-            ViewThatFits(in: .horizontal) {
-                HStack {
-                    tabs.fixedSize()
-                    Spacer(minLength: 16)
-                    autoRead.fixedSize()
-                }
-                HStack {
-                    tabs
-                    Spacer(minLength: 8)
-                    intervalMenu.fixedSize()
-                }
+            if tab == .neighbours {
+                tabs
+            } else {
+                navigation
             }
+            if m.neighbourRequest != nil { NeighbourProgress() }
             if m.telemetryRequest != nil { TelemetryWaiting() }
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
-                    if m.telemetryRequest == nil && m.telemetryLog.address == m.node.id && !m.telemetryLog.issue.isEmpty {
+                    if tab != .neighbours && m.telemetryRequest == nil && m.telemetryLog.address == m.node.id && !m.telemetryLog.issue.isEmpty {
                         Note(m.telemetryLog.issue, "exclamationmark.triangle", .amber)
-                    } else if m.telemetryRequest == nil, let failure = samples.last?.failure {
+                    } else if tab != .neighbours && m.telemetryRequest == nil, let failure = samples.last?.failure {
                         Note("Last request: \(failure). Check the connection and the requester address in Setup.",
                              "exclamationmark.triangle", .amber)
                     }
@@ -62,7 +63,27 @@ struct TelemetryPanel: View {
         }
         .task(id: m.node.id) {
             await m.loadTelemetryHistory()
-            if needsSetup && last == nil { tab = .setup }
+            if needsSetup && last == nil && tab == .overview { tab = .setup }
+        }
+        .task(id: m.node.id) { await m.loadNeighbours() }
+    }
+
+    private var navigation: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack {
+                tabs.fixedSize()
+                Spacer(minLength: 16)
+                autoRead.fixedSize()
+            }
+            HStack {
+                tabs.fixedSize()
+                Spacer(minLength: 8)
+                intervalMenu.fixedSize()
+            }
+            VStack(alignment: .leading) {
+                tabs
+                autoRead
+            }
         }
     }
 
@@ -77,7 +98,7 @@ struct TelemetryPanel: View {
                         .font(.system(size: 14, weight: tab == item ? .semibold : .medium))
                         .lineLimit(1).minimumScaleFactor(0.9)
                         .foregroundStyle(tab == item ? Color.white : .pale)
-                        .padding(.horizontal, size.width < 1080 ? 11 : 17).frame(height: 32)
+                        .padding(.horizontal, size.width < 1080 ? 7 : (size.roomy ? 14 : 10)).frame(height: 32)
                         .background(tab == item ? Color.fine : Color.clear, in: RoundedRectangle(cornerRadius: 7))
                         .contentShape(Rectangle())
                 }
@@ -94,6 +115,21 @@ struct TelemetryPanel: View {
             Action(request.stopping ? "Stopping…" : "Stop request", "stop.circle", .outline, 36) {
                 m.stopTelemetry()
             }.disabled(request.stopping)
+        } else if m.neighbourRequest != nil {
+            EmptyView()
+        } else if tab == .neighbours {
+            if m.neighbourBlock != nil {
+                Action("Open setup", "gearshape", .outline, 36) { tab = .setup }
+            } else {
+                Picker("Refresh mode", selection: $full) {
+                    Text("Quick").tag(false)
+                    Text("Full").tag(true)
+                }.pickerStyle(.segmented).labelsHidden().frame(width: 120)
+                    .accessibilityLabel("Neighbour refresh mode")
+                Action("Refresh neighbours", "arrow.clockwise", .outline, 36) {
+                    m.refreshNeighbours(full: full)
+                }.disabled(!m.canRefreshNeighbours)
+            }
         } else if needsSetup && tab != .setup && (last != nil || tab == .history) {
             Action("Set up telemetry", "gearshape", .outline, 36) { tab = .setup }
         } else if !needsSetup {
@@ -114,6 +150,11 @@ struct TelemetryPanel: View {
             if m.reading {
                 ProgressView().controlSize(.small)
                 Text(m.statusText.isEmpty ? "Reading settings…" : m.statusText).foregroundStyle(Color.pale)
+            } else if tab == .neighbours {
+                let mode = m.neighbourRequest?.full ?? full
+                Label(mode ? "Full · All pages, one request per minute. Full tables may take 10 minutes or more."
+                           : "Quick · First page of each table, one minute apart. Refresh manually.",
+                      systemImage: "clock").foregroundStyle(Color.pale)
             } else if let reading = last {
                 Label {
                     Text("Last reply \(reading.date.formatted(date: .abbreviated, time: .standard))")
@@ -149,7 +190,7 @@ struct TelemetryPanel: View {
             TelemetryChoice(text: m.node.telemetryInterval.map(intervalTitle) ?? "Off", icon: "timer")
         }
         .menuStyle(.button).menuIndicator(.hidden).buttonStyle(.plain)
-        .disabled(m.reading || m.telemetryRequest != nil || (!authorized && m.node.telemetryInterval == nil))
+        .disabled(m.reading || m.telemetryRequest != nil || m.neighbourRequest != nil || (!authorized && m.node.telemetryInterval == nil))
         .accessibilityLabel("Auto-read interval")
         .help(authorized ? "Collect readings while Manager is open and idle." : "Allow this Mac in Setup to collect readings.")
     }
@@ -167,11 +208,13 @@ struct TelemetryPanel: View {
     }
 
     @ViewBuilder private var content: some View {
-        if needsSetup && tab != .setup && last != nil {
+        if needsSetup && tab != .setup && tab != .neighbours && last != nil {
             Note("Access is disabled for this Mac. Showing saved readings.", "lock", .amber)
         }
-        if tab == .setup {
-            TelemetrySetup()
+        if tab == .neighbours {
+            NeighbourPanel()
+        } else if tab == .setup {
+            TelemetrySetup().disabled(m.neighbourRequest != nil)
         } else if tab == .history {
             TelemetryHistory(samples: samples, counter: historyCounter)
         } else if last == nil {
@@ -266,10 +309,12 @@ private struct TelemetrySetup: View {
                     Note("All four requester slots are in use. Review the addresses below before replacing one.", "exclamationmark.triangle", .amber)
                 }
             }.telemetryInset()
+            NeighbourSetting()
             Note("Auto-read saves readings on this Mac while Manager is open and idle. It pauses during settings changes and firmware updates. The announce interval controls how often the node advertises its address.", "timer")
             DisclosureGroup("Node settings and requester addresses", isExpanded: $expanded) {
                 ForEach(blocks.filter { $0.area == .telemetry }, id: \.title) { block in
-                    BlockView(block: block).disabled(m.telemetryRequest != nil).padding(.top, 10)
+                    BlockView(block: block.withoutNeighbourSwitch)
+                        .disabled(m.telemetryRequest != nil).padding(.top, 10)
                 }
             }.font(.headline)
         }

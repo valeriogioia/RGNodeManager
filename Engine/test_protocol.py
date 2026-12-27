@@ -64,7 +64,7 @@ class SettingsTests(unittest.TestCase):
 
     def test_entire_schema(self):
         """Exercise all setting types and the minimum and maximum of every range."""
-        self.assertEqual(len(protocol.FIELDS), 52)
+        self.assertEqual(len(protocol.FIELDS), 53)
         self.assertEqual(len(protocol.NAMES), len(protocol.FIELDS))
         for key, field in protocol.FIELDS.items():
             with self.subTest(key=key):
@@ -101,6 +101,23 @@ class SettingsTests(unittest.TestCase):
         self.assertEqual(result, {"wifi": "Enabled", "wifiPassword": "set", "passphrase": "", "requester1": ""})
         self.assertEqual(progress.call_args_list[0].kwargs, {"values": {"wifi": "Enabled"}, "unsupported": ["ble"]})
         self.assertEqual(progress.call_count, 2)
+
+    def test_radio_neighbours_trial_and_legacy(self):
+        """Read and verify just the switch on current firmware, and skip it on older boards."""
+        field = "telemetry_neighbours"
+        for value, enabled in (("Enabled", 1), ("Disabled", 0)):
+            body = bytes([0x66, 1, enabled])
+            change = hashlib.sha256(body).digest()[:4]
+            trial = SAMPLE["trial"][:8] + change + SAMPLE["trial"][12:]
+            radio = Radio(SAMPLE["idle"], trial, b"\x12" + body, SAMPLE["confirmed"])
+            self.assertEqual(protocol.apply({field: value}, radio.ask, Mock()), {field: value})
+            self.assertEqual(radio.sent, [b"\x03", b"\x09\0\0" + body + SAMPLE["idle"][-4:],
+                                         b"\x08\x66", b"\x0a" + change + trial[-4:]])
+        progress = Mock()
+        radio = Radio(bytes.fromhex("1260010166ff70010f"))
+        self.assertEqual(protocol.read(["telemetry", field, "blank"], radio.ask, progress),
+                         {"telemetry": "Enabled", "blank": "15"})
+        self.assertEqual(progress.call_args.kwargs["unsupported"], [field])
 
     def test_unset_address(self):
         """A missing requester is represented by a zero-length value on the wire."""

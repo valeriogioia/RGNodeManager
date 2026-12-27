@@ -124,6 +124,26 @@ class BundleTests(unittest.TestCase):
                 self.assertEqual(result["event"], "error")
             install.assert_called_once()
 
+    def test_replacement_after_signature_verification(self):
+        """Only forward the confirmed ID for the candidate's authenticated node and signature."""
+        self.prepare()
+        fields = self.session.candidate.fields
+        key = Ed25519PrivateKey.generate()
+        signature = key.sign(bundle.CONTEXT + bundle.digest(umsgpack.packb(fields)))
+        command = dict(op="firmwareInstall", node="example", replaceUpdateID="0123abcd",
+                       publicKey=base64.b64encode(key.public_key().public_bytes_raw()).decode(),
+                       signature=base64.b64encode(signature).decode())
+        with patch.object(bundle.firmware, "install") as install:
+            for request in (command | {"node": "another"}, command | {"signature": "AAAA"}):
+                result = engine.execute(self.session, request, self.session.cancelled, Mock())
+                self.assertEqual(result["event"], "error")
+                install.assert_not_called()
+                self.prepare()
+            result = engine.execute(self.session, command, self.session.cancelled, Mock())
+            self.assertEqual(result["event"], "done")
+            install.assert_called_once()
+            self.assertEqual(install.call_args.kwargs["replace_update_id"], "0123abcd")
+
     def test_refuse_wrong_base_or_asset(self):
         """Reject a changed node, missing route, malformed app, symlink or unrelated image."""
         original = self.info

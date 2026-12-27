@@ -224,17 +224,33 @@ class _Transfer:
             f"Block {block + 1} of {self.blocks}",
         )
 
-    def _stage(self, current_sequence):
-        """Use only the board's signed progress and stop before replacing another transfer."""
+    def _stage(self, current_sequence, replace_update_id):
+        """Allow one reviewed replacement, then follow only the selected manifest's signed progress."""
         # A healthy radio transfer can last hours. Bound every state by a finite
         # retry budget instead of timing out while waiting for radio airtime.
         attempts = {}
         offers = polls = 0
+        if replace_update_id is not None:
+            if self.status.state not in (OFFERED, RECEIVING) or self.status.change.hex() != replace_update_id:
+                raise protocol.ProtocolError("The paused firmware update changed. Check for updates again.")
+            if self.status.reason == 14:
+                raise self.status.refusal()
+            if self.status.change != self.identifier:
+                # A new offer starts at zero using the current ticket. Neither a
+                # cancel command nor the previous manifest's offset is valid here.
+                offers = 1
+                self._offer(0)
         while True:
             status = self.status
             ours = status.change == self.identifier
             if status.sequence != current_sequence or status.state in BUSY_STATES:
                 raise protocol.ProtocolError(REFUSALS[15])
+            if replace_update_id is not None and (not ours or status.state == IDLE):
+                # If the board kept its old update or switched to another one,
+                # never spend the new ticket on an unreviewed replacement.
+                if status.reason:
+                    raise status.refusal()
+                raise protocol.ProtocolError(REFUSALS[13])
             if status.state == FAILED and (ours or offers):
                 raise status.refusal()
             if status.state in (IDLE, FAILED, OFFERED):
@@ -269,6 +285,8 @@ class _Transfer:
                     raise protocol.ProtocolError("Transfer stalled. Check the connection and resume this update.")
                 if attempts[block] > 1:
                     self.pacing.back_off()
+                else:
+                    self.pacing.success()
                 self._send_block(block)
             else:
                 raise protocol.ProtocolError("The node reported an unknown firmware state.")
@@ -283,7 +301,7 @@ class _Transfer:
                 or info["sequence"] != sequence or (info["imageHash"] and info["imageHash"] != image_hash[:8].hex())):
             raise protocol.ProtocolError("The running firmware does not match the selected image.")
 
-    def run(self, board, sequence, image_hash, image_size):
+    def run(self, board, sequence, image_hash, image_size, replace_update_id):
         """Authorize a single trial and verify its self-test before committing the new image."""
         self.progress(message="Checking the board before transfer…", fraction=0.0)
         start = self._exchange()
@@ -295,7 +313,7 @@ class _Transfer:
         if sequence != start.sequence + 1:
             raise protocol.ProtocolError("The firmware sequence changed. Check for updates again.")
         target_slot = 1 - current["slot"]
-        self._stage(start.sequence)
+        self._stage(start.sequence, replace_update_id)
         self.progress(message="Starting the verified image on the node…", fraction=0.90)
         self._guard()
         self.activating = True
@@ -346,14 +364,18 @@ class _Transfer:
 
 
 def install(session, progress, manifest: bytes, payload: bytes, board: str, sequence: int,
-            image_hash: bytes, image_size: int, *, reviewed_route=None, radio_pacing=True) -> None:
+            image_hash: bytes, image_size: int, *, reviewed_route=None, radio_pacing=True,
+            replace_update_id=None) -> None:
     """Install one verified bundle and distinguish paused transfers from uncertain trials."""
     if (not 0 < len(manifest) <= 8185 or not 0 < len(payload) <= 2 * 1024 * 1024 - 8192
             or not 0 < sequence <= 0xFFFFFFFF or len(image_hash) != 32 or image_size <= 0):
         raise protocol.ProtocolError("Invalid firmware bundle.")
+    if replace_update_id is not None and (not isinstance(replace_update_id, str)
+                                          or not re.fullmatch(r"[a-f0-9]{8}", replace_update_id)):
+        raise protocol.ProtocolError("Invalid paused firmware update ID.")
     transfer = _Transfer(session, progress, manifest, payload, reviewed_route, radio_pacing)
     try:
-        transfer.run(board, sequence, image_hash, image_size)
+        transfer.run(board, sequence, image_hash, image_size, replace_update_id)
     except (InterruptedError, TimeoutError, protocol.ProtocolError) as error:
         if isinstance(error, InterruptedError):
             reason = "Transfer stopped."

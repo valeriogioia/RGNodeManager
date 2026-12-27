@@ -3,7 +3,7 @@ import UniformTypeIdentifiers
 
 private let radioIcon = "antenna.radiowaves.left.and.right"
 
-private struct Measurement: View {
+struct TelemetryMeasurement: View {
     let title: String, icon: String, value: String, note: String
     var tint = Color.ice
     @Environment(\.managerSize) private var size
@@ -46,36 +46,36 @@ private struct Snapshot: View {
     var body: some View {
         HStack(spacing: size.roomy ? 20 : 10) {
             if radio {
-                Measurement(
+                TelemetryMeasurement(
                     title: "Last RSSI", icon: radioIcon, value: TelemetryMeasure.rssi.text(in: sample),
                     note: "LoRa reception")
                 divider
-                Measurement(
+                TelemetryMeasurement(
                     title: "Last SNR", icon: "waveform", value: TelemetryMeasure.snr.text(in: sample),
                     note: "Signal to noise", tint: TelemetryPalette.sea)
                 divider
-                Measurement(
+                TelemetryMeasurement(
                     title: "Noise floor", icon: "waveform.path", value: TelemetryMeasure.noise.text(in: sample),
                     note: "LoRa channel", tint: TelemetryPalette.violet)
                 divider
-                Measurement(
+                TelemetryMeasurement(
                     title: "TX power", icon: "arrow.up.right", value: sample.metricText("41", unit: " dBm"),
                     note: "Configured level", tint: .coral)
             } else {
                 let battery = sample.values["3"] == nil ? TelemetryMeasure.charge : .voltage
-                Measurement(
+                TelemetryMeasurement(
                     title: "Battery", icon: "battery.75percent", value: battery.text(in: sample),
                     note: batteryNote, tint: TelemetryPalette.sea)
                 divider
-                Measurement(
+                TelemetryMeasurement(
                     title: "Uptime", icon: "clock", value: sample.uptimeText, note: "Since last restart",
                     tint: TelemetryPalette.violet)
                 divider
-                Measurement(
+                TelemetryMeasurement(
                     title: "LoRa RSSI", icon: radioIcon, value: TelemetryMeasure.rssi.text(in: sample),
                     note: "Last received packet")
                 divider
-                Measurement(
+                TelemetryMeasurement(
                     title: "LoRa airtime", icon: "waveform.path", value: TelemetryMeasure.airtime.text(in: sample),
                     note: airtimeNote, tint: .coral)
             }

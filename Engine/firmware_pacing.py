@@ -66,6 +66,10 @@ class Pacing:
         """Slow a repeated block without reducing the radio airtime interval."""
         self.retry_gap = min(1.0, self.retry_gap * 2)
 
+    def success(self):
+        """Recover gradually on forward progress while retaining the modem airtime floor."""
+        self.retry_gap = max(0.05, self.retry_gap / 2)
+
     @property
     def gap(self):
         """Return the larger of radio spacing and loss backoff in seconds."""

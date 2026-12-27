@@ -88,6 +88,10 @@ struct Device: Codable, Identifiable {
     var telemetryInterval: Int?
     var telemetryLastRequest: Date?
     var telemetryLastAttempt: Date?
+    // Reticulum identity observed during an authenticated settings read, distinct from the LXMF address.
+    var nodeIdentity: String?
+    // A public signature, reusable only when the verified release key and signed bytes still match.
+    var firmwareSignature: Data?
     var canCorrectAddress: Bool { settings.isEmpty && lastRead == nil }
     var name: String {
         if let friendlyName, !friendlyName.isEmpty { return friendlyName }

@@ -54,6 +54,14 @@ struct FirmwareInfo: Decodable, Sendable {
     let state: Int
     var route: FirmwareRoute
     var radioInterval: Double?
+    var updateID: String?
+
+    /// Only a reviewed, paused manifest or payload can be replaced. Trials and builds are excluded.
+    var pausedID: String? {
+        guard state == 1 || state == 3, let updateID, updateID.utf8.count == 8,
+              updateID.allSatisfy({ $0.isASCII && $0.isHexDigit }) else { return nil }
+        return updateID.lowercased()
+    }
 
     /// Explain how long the sender will leave a radio relay to forward a firmware piece.
     var radioDelay: String {
@@ -128,6 +136,12 @@ struct FirmwarePlan: Sendable {
         }
         guard body.count + 80 <= 8185 else { throw EngineFailure.invalid }
         return Data("RGNode firmware manifest 1\0".utf8) + Data(SHA256.hash(data: body))
+    }
+
+    /// RGNode hashes the whole signed envelope. CryptoKit may sign identical bytes differently.
+    static func resumeSignature(for bytes: Data, key: Curve25519.Signing.PrivateKey, cached: Data?) throws -> Data {
+        if let cached, cached.count == 64, key.publicKey.isValidSignature(cached, for: bytes) { return cached }
+        return try key.signature(for: bytes)
     }
 
     /// Parse only complete 32-byte image hashes.

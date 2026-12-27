@@ -21,6 +21,7 @@ from RNS.vendor.configobj import ConfigObj
 import firmware
 import firmware_bundle
 from firmware_pacing import Radio
+import neighbours
 import protocol
 import telemetry
 
@@ -296,30 +297,41 @@ class Session:
             raise EngineError("The request does not fit in one LXMF packet.")
         return message
 
-    def read_telemetry(self):
-        """Send once per node per minute and wait for one signed sample, without retries."""
+    def read_telemetry(self, page=None):
+        """Share one per-node reply budget between sensor readings and every neighbours page."""
         now = time.monotonic()
         self.last_telemetry = {
             node: sent for node, sent in self.last_telemetry.items() if now - sent < telemetry.INTERVAL
         }
         if self.node.hash in self.last_telemetry:
             raise EngineError("Wait at least 60 seconds between telemetry requests to this node.")
-        message = self._packet(telemetry.request_fields(time.time()))
+        fields = neighbours.request_fields(*page) if page else telemetry.request_fields(time.time())
+        message = self._packet(fields)
         with self.arrived:
             if self.cancelled.is_set():
                 raise InterruptedError
-            pending = telemetry.Pending(message.timestamp, time.monotonic())
+            started = time.monotonic()
+            pending = (neighbours.Pending(message.timestamp, started, *page) if page
+                       else telemetry.Pending(message.timestamp, started))
             self.pending_telemetry = pending
             self.last_telemetry[self.node.hash] = pending.started
         try:
             message.send()
-            self.progress(step=1, message="Waiting for signed telemetry from the node.")
+            subject = "radio neighbours" if page else "telemetry"
+            self.progress(step=1, message=f"Waiting for signed {subject} from the node.")
             with self.arrived:
                 while not self.cancelled.is_set():
-                    if pending.result is not None:
+                    if pending.result is not None or pending.error:
+                        # The board's cooldown starts at reply time, possibly well after sending.
+                        self.last_telemetry[self.node.hash] = time.monotonic()
+                        if pending.error:
+                            self.progress(step=2, message="Received a signed response from the node.")
+                            raise EngineError(pending.error)
                         return pending.result
                     remaining = pending.deadline - time.monotonic()
                     if remaining <= 0:
+                        if page:
+                            raise EngineError("Timed out waiting for signed radio neighbours from the node.")
                         raise EngineError("Timed out waiting for signed telemetry. Check that telemetry is enabled "
                                           "and this Mac’s LXMF address is listed as a requester.")
                     self.arrived.wait(min(remaining, 0.25))
@@ -451,8 +463,9 @@ def execute(session, request, cancelled, progress):
         candidate = getattr(session, "candidate", None)
         session.candidate = None
         session.select(request["node"], cancelled, progress)
-        if request["op"] == "telemetry":
-            return {"event": "done", **session.read_telemetry()}
+        if request["op"] in ("telemetry", "neighbours"):
+            page = (request.get("table"), request.get("offset")) if request["op"] == "neighbours" else None
+            return {"event": "done", **session.read_telemetry(page)}
         if request["op"] == "firmwareInfo":
             return {"event": "done", "firmware": firmware.inspect_node(session, progress)}
         if request["op"] == "firmwarePrepare":
@@ -470,7 +483,10 @@ def execute(session, request, cancelled, progress):
         for field in ("sf", "bw", "cr", "air15", "air60", "airTransit"):
             if field in values:
                 session.radio_settings[field] = values[field]
-        return {"event": "done", "values": values}
+        result = {"event": "done", "values": values}
+        if request["op"] == "read":
+            result["nodeIdentity"] = session.node.identity.hash.hex()
+        return result
     except (EngineError, protocol.ProtocolError) as error:
         return {"event": "error", "message": str(error)}
     except InterruptedError:
@@ -533,7 +549,7 @@ class Bridge:
                 return False
             self.emit(identifier, "done", address=self.session.local.hash.hex())
         elif self.session is not None and operation in (
-            "read", "set", "telemetry", "firmwareInfo", "firmwarePrepare", "firmwareInstall"
+            "read", "set", "telemetry", "neighbours", "firmwareInfo", "firmwarePrepare", "firmwareInstall"
         ):
             self.active = identifier
             self.cancelled.clear()

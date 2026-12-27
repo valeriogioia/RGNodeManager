@@ -83,22 +83,28 @@ class Pending:
         self.started = started
         self.deadline = started + TIMEOUT
         self.result = None
+        self.error = None
+
+    def decode_fields(self, fields, timestamp):
+        """Accept only the Sideband sensor packet for an ordinary telemetry request."""
+        if len(fields) != 1:
+            return None
+        field, payload = next(iter(fields.items()))
+        if type(field) is not int or field != LXMF.FIELD_TELEMETRY:
+            return None
+        return decode(payload)
 
     def accept(self, message, received):
-        """Accept only the first fresh sample after the session checks both addresses and signature."""
-        if self.result is not None or not self.started <= received <= self.deadline:
+        """Correlate one reply after the session checks both addresses and the signature."""
+        if self.result is not None or self.error or not self.started <= received <= self.deadline:
             return False
-        if len(message.fields) != 1:
-            return False
-        field, payload = next(iter(message.fields.items()))
-        if type(field) is not int or field != LXMF.FIELD_TELEMETRY:
-            return False
-        # The node has no wall clock. It adds its processing time to the request timestamp.
+        # The node adds processing time to the request timestamp. Allow one second for rounding.
         timestamp = getattr(message, "timestamp", None)
-        if type(timestamp) not in (int, float) or not self.timestamp <= timestamp <= self.timestamp + TIMEOUT:
+        latest = self.timestamp + min(TIMEOUT, received - self.started + 1)
+        if type(timestamp) not in (int, float) or not self.timestamp <= timestamp <= latest:
             return False
-        result = decode(payload)
+        result = self.decode_fields(message.fields, timestamp)
         if result is None:
-            return False
+            return self.error is not None
         self.result = dict(result, duration=received - self.started)
         return True

@@ -108,6 +108,7 @@ def _schema() -> dict[str, Field]:
         "jitter": switch(0x53), "publish": switch(0x54),
         "telemetry": switch(0x60), "interval": Field(0x61, 1, 0, 24),
         **{f"requester{i+1}": Field(0x62 + i, 16, kind="address") for i in range(4)},
+        "telemetry_neighbours": switch(0x66),
         "blank": Field(0x70, 1, 0, 255),
         "rotate": Field(0x71, 1, 0, 3, choices=("0°", "90°", "180°", "270°")),
         "guard": switch(0x78),
