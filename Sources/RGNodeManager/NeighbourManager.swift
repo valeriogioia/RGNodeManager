@@ -8,6 +8,7 @@ struct NeighbourLog {
     var partial: NeighbourSnapshot?
     var issue = ""
     var loading = false
+    var announcedNames = [String: String]()
 }
 
 /// One explicit user action can span multiple signed requests and cooldowns.

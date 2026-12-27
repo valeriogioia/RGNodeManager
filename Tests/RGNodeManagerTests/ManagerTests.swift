@@ -169,11 +169,17 @@ private func makeListener() throws -> (Int32, Gateway) {
     let client = EngineClient(storage: directory, executable: URL(fileURLWithPath: path))
     defer { client.shutdown() }
     let key = try UpdaterIdentity()
-    try await client.connect(identity: key, link: LinkConfig(servers: [server])) { _ in }
+    let link = LinkConfig(servers: [server])
+    try await client.connect(identity: key, link: link) { _ in }
+    var receivedNames = false
+    client.requestNames([String(repeating: "a", count: 32)], updater: key.address, link: link) { reply in
+        receivedNames = reply.values?.isEmpty == true
+    }
     do {
         _ = try await client.request(EngineCommand(op: "read", node: "invalid", keys: ["name"]))
         Issue.record("Invalid destination accepted")
     } catch EngineFailure.rejected(let message) {
         #expect(message.contains("address"))
     }
+    #expect(receivedNames)
 }

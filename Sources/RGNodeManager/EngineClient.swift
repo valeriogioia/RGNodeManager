@@ -73,6 +73,7 @@ enum EngineFailure: LocalizedError {
     private var process: Process?
     private var input: FileHandle?
     private var pending: Pending?
+    private var nameQuery: (id: String, reply: Update)?
     private var listener: Task<Void, Never>?
     private var timeout: Task<Void, Never>?
     private var session = UUID()
@@ -94,6 +95,7 @@ enum EngineFailure: LocalizedError {
         process = nil
         configuration = nil
         activeAddress = nil
+        nameQuery = nil
         try? input?.close()
         input = nil
         listener?.cancel()
@@ -164,7 +166,13 @@ enum EngineFailure: LocalizedError {
 
     /// Deliver only replies for this operation. Late replies cannot affect another node.
     private func receive(_ reply: EngineReply, epoch: UUID) {
-        guard epoch == session, let pending, reply.id == pending.id else { return }
+        guard epoch == session else { return }
+        if let query = nameQuery, query.id == reply.id {
+            nameQuery = nil
+            if reply.event == "done" { query.reply(reply) }
+            return
+        }
+        guard let pending, reply.id == pending.id else { return }
         switch reply.event {
         case "progress":
             if let seconds = pending.inactivityLimit { armTimeout(for: pending.id, seconds: seconds) }
@@ -190,6 +198,19 @@ enum EngineFailure: LocalizedError {
         let data = try JSONEncoder().encode(command)
         guard data.count < 65536 else { throw EngineFailure.invalid }
         try input.write(contentsOf: data + Data([10]))
+    }
+
+    /// A best-effort lookup never starts a connection or reserves the foreground request slot.
+    func requestNames(_ hashes: [String], updater: String, link: LinkConfig, reply: @escaping Update) {
+        guard activeAddress == updater, configuration == link, pending == nil, nameQuery == nil,
+              (1...96).contains(hashes.count) else { return }
+        let query = EngineCommand(op: "neighbourNames", keys: hashes)
+        do {
+            try write(query)
+            nameQuery = (query.id, reply)
+        } catch {
+            // Foreground operations handle a lost session. Names are optional.
+        }
     }
 
     /// Cancel through the protocol so a trial can be rolled back by the node.

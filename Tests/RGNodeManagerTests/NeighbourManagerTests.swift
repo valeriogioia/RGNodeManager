@@ -325,3 +325,37 @@ private func tablePage(
     #expect(TelemetrySchedule.cooldown(for: model.node, now: .now) > 0)
     #expect(model.neighbourLog.snapshot?.count == 21)
 }
+
+/// Resolve exact observed identities, keeping associated devices and relays distinct.
+@Test func neighbourAnnouncedNames() {
+    let source = heard(1, bluetooth: true)
+    let relayed = heard(2, relay: 3)
+    let snapshot = NeighbourSnapshot(
+        direct: tablePage("direct", [source, heard(1)]), relayed: tablePage("relayed", [relayed]))
+    let hashes = snapshot.identities
+    #expect(hashes == [source.identity, source.device!, relayed.identity, relayed.relay!])
+    let unknown = heard(9).identity
+    let response = [source.identity: "Café", source.device!: "Roof", relayed.relay!: "Hill", unknown: "Other"]
+    let names = NeighbourNames.checked(response, requested: hashes)
+    #expect(names.count == 3 && names[unknown] == nil)
+    #expect(NeighbourFilter(search: "hill").apply([source, relayed], names: names) == [relayed])
+    for unsafe in ["", "  ", "row\nbreak", "a\u{202e}b", String(repeating: "é", count: 49)] {
+        #expect(NeighbourNames.checked([source.identity: unsafe], requested: hashes).isEmpty)
+    }
+}
+
+/// A saved board's authenticated identity is authoritative, regardless of announce order.
+@Test func neighbourSavedNamesWin() {
+    let hash = heard(1).identity
+    let address = heard(2).identity
+    var node = Device(id: address, settings: ["name": "Board"], friendlyName: "Local")
+    #expect(NeighbourNames.local([node]).isEmpty)
+    node.nodeIdentity = hash
+    var other = node
+    other.friendlyName = nil
+    #expect(NeighbourNames.local([other]) == [hash: "Board"])
+    let local = NeighbourNames.local([node, other])
+    #expect(local == [hash: "Local"])
+    let merged = [hash: "Announced"].merging(local) { _, saved in saved }
+    #expect(merged[hash] == "Local" && merged[address] == nil)
+}

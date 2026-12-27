@@ -204,11 +204,11 @@ struct NeighbourTopology: View {
             if let relay = entry.relay {
                 Text("Via")
                 Text(names[relay] ?? shortID(relay)).truncationMode(.middle)
-                    .fontDesign(.monospaced).accessibilityLabel("Relay \(relay)")
+                    .fontDesign(.monospaced).accessibilityLabel("Relay \(names[relay] ?? "") \(relay)")
             } else if let device = entry.device {
                 Text("On")
                 Text(names[device] ?? shortID(device)).truncationMode(.middle)
-                    .fontDesign(.monospaced).accessibilityLabel("Device \(device)")
+                    .fontDesign(.monospaced).accessibilityLabel("Device \(names[device] ?? "") \(device)")
             } else {
                 Text("Direct")
             }

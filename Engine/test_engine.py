@@ -252,7 +252,7 @@ class Peer:
         self.runtime = RNS.Reticulum(configdir=str(path), loglevel=RNS.LOG_NONE)
         self.identity = RNS.Identity()
         self.router = LXMF.LXMRouter(identity=self.identity, storagepath=str(path), autopeer=False)
-        self.local = self.router.register_delivery_identity(self.identity)
+        self.local = self.router.register_delivery_identity(self.identity, display_name="Test ridge")
         self.router.register_delivery_callback(self.handle)
         self.state = 0
         self.change = bytes(4)
@@ -554,6 +554,9 @@ class LoopbackTests(unittest.TestCase):
         self.assertEqual(pages[-1]["values"], {"name": "Test"})
         self.assertRegex(pages[-1]["nodeIdentity"], r"^[0-9a-f]{32}$")
         self.assertNotEqual(pages[-1]["nodeIdentity"], address)
+        identity_hash = pages[-1]["nodeIdentity"]
+        labels = self.request("neighbourNames", keys=[identity_hash])
+        self.assertEqual(labels[-1]["values"], {identity_hash: "Test ridge"})
         self.assertEqual(pages[-2]["unsupported"], ["wifi"])
         trial = self.request("set", node=address, values={"name": "Updated"})
         self.assertEqual(trial[-1]["values"], {"name": "Updated"})

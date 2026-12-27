@@ -700,6 +700,28 @@ enum ReadPhase { case idle, fetching, waiting, paused, partial, ready }
         return try await engine.request(command, seconds: 600, update: update)
     }
 
+    /// Poll the active helper while the neighbour view is visible. Never block a board operation.
+    func resolveNeighbourNames(_ snapshot: NeighbourSnapshot) {
+        let address = node.id
+        let updater = profile.identity
+        guard page == .settings, section == .telemetry, profile.configured, hasNode, panel == nil, neighbourBlock == nil,
+              !settingsConnectionActive, !connecting, !reading, !firmwareBusy, telemetryRequest == nil,
+              neighbourRequest == nil || neighbourRequest?.waiting == true,
+              neighbourLog.address == address, neighbourLog.updater == updater,
+              (neighbourLog.partial ?? neighbourLog.snapshot) == snapshot else { return }
+        let saved = NeighbourNames.local(profile.nodes)
+        let targets = snapshot.identities.filter { saved[$0] == nil }
+        guard !targets.isEmpty else { return }
+        engine.requestNames(targets, updater: updater, link: profile.link) { [weak self] reply in
+            guard let self, self.node.id == address, self.profile.identity == updater,
+                  self.neighbourLog.address == address, self.neighbourLog.updater == updater,
+                  (self.neighbourLog.partial ?? self.neighbourLog.snapshot) == snapshot,
+                  let values = reply.values else { return }
+            let checked = NeighbourNames.checked(values, requested: targets)
+            if checked != self.neighbourLog.announcedNames { self.neighbourLog.announcedNames = checked }
+        }
+    }
+
     /// Stop the active table request without touching another transaction.
     func interruptNeighbours() {
         if neighbourRequest != nil { engine.cancel() }
