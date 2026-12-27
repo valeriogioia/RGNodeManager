@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+## 1.0.0 - 2026-12-27
+
+### Signed and notarized Mac app
+
+RGNode Manager 1.0.0 uses a Developer ID signature and Apple notarization. Extract the ZIP, move the app to Applications and open it normally. If you already use Manager, you can update from **Settings → General → Check now**. Your saved nodes and identity stay in place. macOS may ask you to allow access to existing Keychain items when you first open the signed app.
+
 ## 0.6.0 - 2026-12-27
 
 ### Radio neighbours
