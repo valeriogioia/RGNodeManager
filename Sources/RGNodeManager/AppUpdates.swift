@@ -49,6 +49,8 @@ struct AppUpdateServices: Sendable {
     @Published private(set) var bannerVisible = false
     @Published private(set) var lastCheck: Date?
     @Published private(set) var discardFailed = false
+    @Published private(set) var restartFailed = false
+    private(set) var restartRequested = false
     let installed: String
     private let defaults: UserDefaults
     private let services: AppUpdateServices
@@ -184,9 +186,33 @@ struct AppUpdateServices: Sendable {
         progress = 0
     }
 
+    /// Scope the request to this quit attempt. Cancelling a prompt must leave a later normal quit alone.
+    func restartNow(terminate: () -> Void = { NSApp.terminate(nil) }) {
+        guard ready, !restartRequested else { return }
+        restartFailed = false
+        restartRequested = true
+        defer { restartRequested = false }
+        terminate()
+    }
+
+    /// Start the replacement only after every quit guard has approved this specific restart.
+    func prepareForQuit(reopen: () throws -> Void = { try UpdateInstaller.live.reopen() }) -> Bool {
+        guard restartRequested else { return true }
+        guard ready else { return false }
+        do {
+            try reopen()
+            return true
+        } catch {
+            restartFailed = true
+            bannerVisible = true
+            return false
+        }
+    }
+
     /// Allow a previously confirmed update to be withdrawn before the next launch.
     func removePending() {
-        guard case .ready(let release) = phase else { return }
+        guard case .ready(let release) = phase, !restartRequested else { return }
+        restartFailed = false
         do {
             try services.discard()
             phase = .available(release)

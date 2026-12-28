@@ -6,6 +6,14 @@
 
 **Telemetry → Neighbours** opens in **Combined**. Compare the Mac’s last telemetry exchange with the radio announcements the board heard. **Active route** separates the request from the reply, including the first interface and hop count when available. **Radio observations** keeps signal readings, relay groups and filters. Use **Refresh route** for a fresh telemetry reading or **Refresh neighbours** for the radio tables. Both share the node’s one-minute limit.
 
+### Restart to install an app update
+
+Choose **Restart now** in the banner or **Settings → General** after an update has been verified. You can also keep working and install it on the next launch.
+
+### TCP connection tests
+
+Use **Test** or **Test all** while Manager is busy, including during a neighbour refresh. Testing TCP servers leaves the current Reticulum connection and any work in progress intact.
+
 ## 1.1.0 - 2026-12-28
 
 ### Telemetry setup

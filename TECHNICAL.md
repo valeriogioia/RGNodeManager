@@ -61,6 +61,8 @@ Only a newer three-part version can be offered. Older releases with just the App
 
 A private directory in Application Support holds the verified archive and metadata for this installation path. The user can discard them before quitting. At launch, before opening the profile, Manager claims the staged update once, verifies it again offline and extracts it beside the app. It checks the bundle identity, version, minimum OS, update key, Apple Silicon executables and nested code signatures. For an installed Developer ID build it also requires the same team and designated requirement. The destination must be user-owned and its parent writable.
 
+**Restart now** uses the normal quit checks. Once approved, Manager starts its own installed executable with the internal arguments `--wait-for-manager <parent-pid>`. The new process waits up to 30 seconds for its own parent to exit before entering the normal startup path. A cancelled quit starts no process. If the restart cannot be started, the current app stays open.
+
 Manager swaps the two bundles atomically and runs the new executable in the same process. An immediate launch failure reverses the swap. The new app removes the previous copy after its first window appears. If it crashes before then, the backup remains in the adjacent hidden update directory for manual recovery. The updater never requests administrator privileges.
 
 ## Third-party licenses

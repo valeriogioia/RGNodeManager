@@ -106,6 +106,16 @@ struct UpdateInstallerTests {
         #expect(try Data(contentsOf: profile) == contents)
     }
 
+    /// With no pending package the current copy must remain open.
+    @Test func noRestartAfterDiscard() throws {
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let current = installer()
+        try stage(archive())
+        try current.discard()
+        #expect(throws: UpdateInstaller.Failure.location) { try current.reopen() }
+        #expect(try installedVersion() == "1.0.0")
+    }
+
     /// A failed exec restores the original app and consumes the update.
     @Test func restartFailureRollsBack() throws {
         defer { try? FileManager.default.removeItem(at: folder) }

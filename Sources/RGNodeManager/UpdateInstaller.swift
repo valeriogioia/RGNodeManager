@@ -88,6 +88,29 @@ struct UpdateInstaller: Sendable {
         try withLock { try FileManager.default.removeItem(at: pending) }
     }
 
+    /// Reopen the installed app, never an executable taken directly from the download.
+    func reopen() throws {
+        try checkDestination()
+        guard isPrivateDirectory(pending) else { throw Failure.location }
+        let process = Process()
+        process.executableURL = bundle.appending(path: "Contents/MacOS/RGNodeManager")
+        process.arguments = ["--wait-for-manager", String(getpid())]
+        try process.run()
+    }
+
+    /// Wait only for our own parent. A stalled quit must not create a second active session.
+    static func waitForPreviousManager() -> Bool {
+        let arguments = CommandLine.arguments
+        guard arguments.count == 3, arguments[1] == "--wait-for-manager",
+              let parent = pid_t(arguments[2]), parent > 1 else { return true }
+        let deadline = ContinuousClock.now + .seconds(30)
+        while getppid() == parent {
+            guard ContinuousClock.now < deadline else { return false }
+            Thread.sleep(forTimeInterval: 0.05)
+        }
+        return true
+    }
+
     /// Called only by the pre-UI entry point. Claim the download once so a failed update never loops.
     func applyOnLaunch() -> String? {
         if let installed = installedReceipt {

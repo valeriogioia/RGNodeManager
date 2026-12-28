@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import Testing
 @testable import RGNodeManager
@@ -176,5 +177,80 @@ private func services(
         await updates.transfer?.value
         #expect(updates.phase == .failed(offer, UpdateInstaller.Failure.location.localizedDescription))
         #expect(updates.bannerVisible && updates.canCheck)
+    }
+}
+
+/// A restart must be explicit, verified and limited to one quit attempt.
+@Test @MainActor func restartReadyAppUpdate() async {
+    await withPreferences { defaults in
+        let client = services(download: { _, _ in (Data(), "", Data()) }, stage: { _, _ in })
+        let updates = AppUpdates(defaults: defaults, services: client)
+        await updates.check(manual: true)
+        updates.restartNow { Issue.record("An offer is not an installation") }
+        updates.confirm(offer)
+        updates.restartNow { Issue.record("The download is not ready") }
+        await updates.transfer?.value
+        #expect(updates.ready)
+
+        // Cancelling a quit prompt must not schedule a restart on a subsequent normal quit.
+        updates.restartNow {
+            #expect(updates.restartRequested)
+            updates.restartNow { Issue.record("Reentrant restart") }
+            updates.removePending()
+            #expect(updates.ready)
+        }
+        #expect(!updates.restartRequested)
+        #expect(updates.prepareForQuit { Issue.record("Unexpected restart on normal quit") })
+
+        var starts = 0
+        updates.dismiss()
+        updates.restartNow {
+            let allowed = updates.prepareForQuit { throw CocoaError(.executableLoad) }
+            #expect(!allowed && updates.restartFailed && updates.bannerVisible && updates.ready)
+        }
+        updates.restartNow {
+            let allowed = updates.prepareForQuit { starts += 1 }
+            #expect(allowed && !updates.restartFailed)
+        }
+        #expect(starts == 1)
+        updates.removePending()
+        updates.restartNow { Issue.record("Update was removed") }
+    }
+}
+
+/// A protected task keeps both the running session and the staged update intact.
+@Test @MainActor func restartDuringNodeTask() async throws {
+    try await withPreferences { defaults in
+        let updates = AppUpdates(defaults: defaults, services: services(
+            download: { _, _ in (Data(), "", Data()) }, stage: { _, _ in }))
+        await updates.check(manual: true)
+        updates.confirm(offer)
+        await updates.transfer?.value
+        let identity = try UpdaterIdentity()
+        let model = Manager(file: nil, loadIdentity: { identity })
+        let delegate = ManagerDelegate()
+        delegate.model = model
+        delegate.updates = updates
+        for panel in [Panel.sending, .firmware, .editNode] {
+            model.panel = panel
+            model.firmware.phase = .installing
+            #expect(model.restartBlocker != nil)
+            updates.restartNow {
+                #expect(delegate.applicationShouldTerminate(NSApplication.shared) == .terminateCancel)
+            }
+            #expect(updates.ready && !updates.restartRequested && model.panel == panel)
+        }
+        model.panel = nil
+        model.connecting = true
+        #expect(model.restartBlocker != nil)
+        model.connecting = false
+        model.managingKey = true
+        #expect(model.restartBlocker != nil)
+        model.managingKey = false
+        model.page = .add
+        model.nodeDraft.friendlyName = "Relay"
+        #expect(model.restartBlocker != nil)
+        model.nodeDraft = NodeDraft()
+        #expect(model.restartBlocker == nil)
     }
 }

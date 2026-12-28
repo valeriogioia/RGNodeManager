@@ -23,7 +23,7 @@ Manager checks public GitHub releases and downloads an update only after you con
 
 Open **RGNode Manager → Settings… → General** to turn daily update checks on or off. You can also choose **Check now**. With daily checks enabled, Manager checks GitHub once every 24 hours while open or the next time it starts.
 
-When the banner offers a new version, review **Release notes**, choose **Update…** and confirm **Download Update**. You can keep working during the download. Once Manager verifies the update, it installs the next time you quit and reopen the app. **Cancel update** removes a pending update before then. This does not update your node’s firmware.
+When the banner offers a new version, review **Release notes**, choose **Update…** and confirm **Download Update**. You can keep working during the download. Once Manager verifies the update, choose **Restart now** in the [banner](docs/screenshots/AppRestartBanner.png) or [Settings → General](docs/screenshots/AppRestart.png) to install it immediately. Otherwise it installs the next time you quit and reopen the app. **Cancel update** removes a pending update before then. This does not update your node’s firmware.
 
 For older builds or a copy that Manager cannot replace, download the ZIP from [GitHub Releases](https://github.com/valeriogioia/RGNodeManager/releases), finish any node operation, quit and replace the app in Applications.
 
@@ -62,6 +62,8 @@ Click the gear or press **⌘,** to open **Settings**. After first setup, the sa
 | [General](design/kit/AppSettings.png) | Check for app updates, manage daily checks and read release notes. |
 | [Local identity](design/kit/IdentityPane.png) (⌘I) | Copy the updater address, back up your identity, change storage and manage the firmware release key. |
 | [Connection](design/kit/ConnectionPane.png) (⌥⌘,) | Test TCP servers, use a local Reticulum instance or connect a USB RNode. |
+
+**Test** and **Test all** check TCP reachability even during a [settings read](docs/screenshots/ConnectionTesting.png), a telemetry request or a [neighbour refresh](docs/screenshots/ConnectionDuringRefresh.png). Finish the current operation before saving a connection or testing Local instance or LoRa USB.
 
 Switching tabs keeps your connection draft. Choose **Save connection** to apply it. If you cancel or close Settings with unsaved edits, Manager asks before discarding them. You can return to your node without saving.
 
