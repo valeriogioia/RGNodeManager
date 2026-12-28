@@ -83,6 +83,10 @@ A Mac can reach a board over TCP in one hop while that board hears the same iden
 - **[Radio observations](../docs/screenshots/NeighbourNamesTopology.png)** uses [NeighbourTopology](../Sources/RGNodeManager/NeighbourTopology.swift). Group origins by last relay and medium. Keep inferred earlier relays anonymous. Only a one-hop announcement belongs in the direct count. In compact mode show the signal in the inspector and accessible label. Keep the filter, zoom and selection controls in both sizes.
 - **[Direct · Relay](../docs/screenshots/TopologyDirectRelay.png)** uses one card when the same full identity appears as a direct neighbour and a last relay. Keep both roles visible in [Combined](../docs/screenshots/TopologyCombinedRelay.png). Attach incoming paths to that card and draw one arrow to the receiver per medium. Select the card to inspect the direct announcement. Each origin keeps the signal from its own observation. For [two media](../docs/screenshots/TopologyRelayMedia.png), show the name once and label each medium with its own roles. Each direct reading must be independently selectable. Preserve the separate observations in List.
 
+### Signal indicators
+
+Use [SignalIndicator](../Sources/RGNodeManager/SignalIndicator.swift) for the latest neighbour reading in List and Topology. Pair the five colored segments with a text rating and the original value and unit. [The native example](../docs/screenshots/NeighbourSignal.png) shows an SF8 reception. [The unknown-factor example](../docs/screenshots/NeighbourSignalUnknown.png) retains the SNR value without a rating. Explain that the present spreading factor may differ from the setting used at reception. With one sample, avoid suggesting stability. For Bluetooth, omit the SNR rating.
+
 ## Visual roles
 
 Use the [named SwiftUI colors](../Sources/RGNodeManager/Kit.swift) in app code. The values below support comparison with design files. The app uses one dark appearance.
