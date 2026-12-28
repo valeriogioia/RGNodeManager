@@ -191,7 +191,7 @@ extension Manager {
             }
             guard let values = result.telemetry else { throw EngineFailure.invalid }
             let reading = TelemetrySample(values: values, duration: result.duration, interval: request.interval,
-                                          batteryPercent: result.batteryPercent)
+                                          batteryPercent: result.batteryPercent, requestRoute: result.route)
             guard reading.valid else { throw EngineFailure.invalid }
             sample = reading
         } catch {

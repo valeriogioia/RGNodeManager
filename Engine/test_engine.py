@@ -50,6 +50,25 @@ class TransportTests(unittest.TestCase):
         self.session.cancelled = threading.Event()
         self.session.progress = lambda **fields: None
 
+    def test_telemetry_route_at_send(self):
+        """A new route at receive time must not replace the request path or invalidate a reply."""
+        for route in (dict(connection="tcp", hops=2), dict(connection="unknown", hops=0), KeyError()):
+            with self.subTest(route=route):
+                self.session.last_telemetry = {}
+                snapshot = Mock(side_effect=[route, dict(connection="lora", hops=1)])
+                self.session.route_snapshot = snapshot
+
+                def send():
+                    """Complete the simulated exchange after the outgoing route lookup."""
+                    snapshot.assert_called_once_with()
+                    self.session.pending_telemetry.result = {"telemetry": {"52": 4}}
+
+                self.session._packet = Mock(return_value=SimpleNamespace(timestamp=100, send=send))
+                result = self.session.read_telemetry()
+                snapshot.assert_called_once_with()
+                self.assertEqual(result["telemetry"], {"52": 4})
+                self.assertEqual(result.get("route"), route if isinstance(route, dict) and route["hops"] else None)
+
     def test_inbound_validation(self):
         """Reject foreign, unauthenticated, malformed and oversized replies."""
         for message in (
@@ -546,6 +565,7 @@ class LoopbackTests(unittest.TestCase):
             "50": 1, "51": 0, "52": 3, "53": 12, "54": 0, "55": 1, "56": 128, "57": 200, "58": 6,
             **{str(n): 100 + n for n in range(59, 72)},
         })
+        self.assertEqual(sample[-1]["route"], {"connection": "tcp", "hops": 1})
         self.assertEqual(sample[-1]["batteryPercent"], 83)
         self.assertGreater(sample[-1]["duration"], 0)
         info = self.request("firmwareInfo", node=address)[-1]["firmware"]

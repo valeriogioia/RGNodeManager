@@ -36,7 +36,7 @@ struct EngineReply: Decodable, Sendable {
     var step: Int?
     var fraction: Double?
     var firmware: FirmwareInfo?
-    var route: FirmwareRoute?
+    var route: ReticulumRoute?
     var patch: FirmwarePatch?
     var telemetry: [String: Int64]?
     var duration: Double?

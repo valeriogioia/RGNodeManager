@@ -9,11 +9,13 @@ struct TelemetrySample: Codable, Equatable, Identifiable, Sendable {
     let failure: String?
     let interval: Int?
     let batteryPercent: Double?
+    // Local observation at send time. Older samples have only the board's signed reply metrics.
+    let requestRoute: ReticulumRoute?
 
     /// Keep a failed attempt separate from a valid reply with some optional sensors missing.
     init(
         id: UUID = UUID(), date: Date = Date(), values: [String: Int64], duration: Double? = nil,
-        failure: String? = nil, interval: Int? = nil, batteryPercent: Double? = nil
+        failure: String? = nil, interval: Int? = nil, batteryPercent: Double? = nil, requestRoute: ReticulumRoute? = nil
     ) {
         self.id = id
         self.date = date
@@ -22,6 +24,7 @@ struct TelemetrySample: Codable, Equatable, Identifiable, Sendable {
         self.failure = failure
         self.interval = interval
         self.batteryPercent = batteryPercent
+        self.requestRoute = requestRoute
     }
 
     /// Reject malformed bridge or archive data before interpreting any metric.
@@ -29,7 +32,7 @@ struct TelemetrySample: Codable, Equatable, Identifiable, Sendable {
         guard date.timeIntervalSince1970.isFinite, abs(date.timeIntervalSince1970) < 253_402_300_800,
               interval.map(TelemetrySchedule.intervals.contains) ?? true else { return false }
         if let failure {
-            return values.isEmpty && duration == nil && batteryPercent == nil
+            return values.isEmpty && duration == nil && batteryPercent == nil && requestRoute == nil
                 && ["Timed out", "No reply", "Failed"].contains(failure)
         }
         guard !values.isEmpty, values.count <= 71,
