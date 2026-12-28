@@ -63,6 +63,8 @@ Click the gear or press **⌘,** to open **Settings**. After first setup, the sa
 | [Local identity](design/kit/IdentityPane.png) (⌘I) | Copy the updater address, back up your identity, change storage and manage the firmware release key. |
 | [Connection](design/kit/ConnectionPane.png) (⌥⌘,) | Test TCP servers, use a local Reticulum instance or connect a USB RNode. |
 
+**Test** and **Test all** check TCP reachability even during a settings read, a telemetry request or a neighbour refresh. Saving a connection or testing Local instance or LoRa USB waits until the current operation finishes.
+
 Switching tabs keeps your connection draft. Choose **Save connection** to apply it. If you cancel or close Settings with unsaved edits, Manager asks before discarding them. You can return to your node without saving.
 
 ### Identity and backups

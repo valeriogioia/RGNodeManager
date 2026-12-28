@@ -129,7 +129,7 @@ private func temporaryDirectory() throws -> URL {
 }
 
 /// Open a listening socket bound exclusively to an ephemeral loopback port.
-private func makeListener() throws -> (Int32, Gateway) {
+func makeListener() throws -> (Int32, Gateway) {
     let fd = socket(AF_INET, SOCK_STREAM, 0)
     try #require(fd >= 0)
     var address = sockaddr_in()

@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### TCP connection tests
+
+Use **Test** or **Test all** while Manager is busy, including during a neighbour refresh. Testing TCP servers leaves the current Reticulum connection and any work in progress intact.
+
 ## 1.1.0 - 2026-12-28
 
 ### Telemetry setup

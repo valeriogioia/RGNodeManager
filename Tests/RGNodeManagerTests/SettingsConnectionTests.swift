@@ -110,3 +110,71 @@ import Testing
     #expect(model.received.isEmpty)
     model.stopRead()
 }
+
+/// Use two local sockets to cover individual and batch checks without touching Reticulum.
+@Test @MainActor func tcpTestsDuringNeighbourRefresh() async throws {
+    let (firstFD, first) = try makeListener()
+    defer { Darwin.close(firstFD) }
+    let (secondFD, second) = try makeListener()
+    defer { Darwin.close(secondFD) }
+    let model = try settingsModel()
+    let saved = model.profile.link
+    let refresh = NeighbourRequest(node: model.node.id, updater: model.profile.identity, full: true)
+    model.neighbourRequest = refresh
+    model.beginSettingsConnection()
+    model.connection.servers = [first, second]
+    model.settingsConnectionIssue = "Previous save failed"
+    #expect(model.connect(testOnly: false) == nil)
+    #expect(model.canTestTCP(first) && model.canTestAllTCP)
+    model.test(first)
+    #expect(model.checks[first.id] == .testing && !model.canTestTCP(first))
+    #expect(model.canTestTCP(second) && !model.canTestAllTCP)
+    model.testAllTCP()
+    #expect(model.checks[second.id] == nil)
+    for _ in 0..<200 where model.checks[first.id] == .testing { try await Task.sleep(for: .milliseconds(10)) }
+    guard case .ready = model.checks[first.id] else {
+        Issue.record("Individual test failed")
+        return
+    }
+    model.testAllTCP()
+    #expect(model.checks[first.id] == .testing && model.checks[second.id] == .testing)
+    for _ in 0..<200 where model.checks.values.contains(.testing) { try await Task.sleep(for: .milliseconds(10)) }
+    for server in [first, second] {
+        guard case .ready = model.checks[server.id] else {
+            Issue.record("Batch test failed")
+            return
+        }
+    }
+    #expect(model.neighbourRequest?.id == refresh.id && model.canTestAllTCP)
+    #expect(model.profile.link == saved && model.settingsConnectionDirty)
+    #expect(model.settingsConnectionIssue == "Previous save failed")
+    model.connection.mode = .instance
+    #expect(model.connect(testOnly: true) == nil && !model.canTestTCP(first) && !model.canTestAllTCP)
+}
+
+/// TCP reachability does not depend on navigation, but still requires an active editor and valid targets.
+@Test @MainActor func tcpTestsPreserveOperationGuards() throws {
+    let model = try settingsModel()
+    model.beginSettingsConnection()
+    let server = model.connection.servers[0]
+    model.phase = .waiting
+    #expect(model.canTestTCP(server) && model.canTestAllTCP && model.connect(testOnly: false) == nil)
+    model.phase = .ready
+    model.telemetryRequest = TelemetryRequest(node: model.node.id, interval: nil)
+    #expect(model.canTestTCP(server) && model.canTestAllTCP && model.connect(testOnly: false) == nil)
+    model.telemetryRequest = nil
+    model.panel = .firmware
+    #expect(model.canTestAllTCP && model.connect(testOnly: false) == nil)
+    model.panel = .sending
+    #expect(model.canTestAllTCP && model.connect(testOnly: false) == nil)
+    model.panel = nil
+    model.changes["name"] = "Draft"
+    #expect(model.canTestAllTCP && model.connect(testOnly: false) == nil)
+    model.connection.servers.append(Gateway())
+    #expect(model.canTestTCP(server) && !model.canTestTCP(model.connection.servers[1]) && !model.canTestAllTCP)
+    model.connection.servers[0].port = "4321"
+    #expect(!model.canTestTCP(server))
+    model.endSettingsConnection()
+    #expect(!model.canTestTCP(server) && !model.canTestAllTCP)
+    #expect(model.changes["name"] == "Draft")
+}

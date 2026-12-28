@@ -436,14 +436,27 @@ enum ReadPhase { case idle, fetching, waiting, paused, partial, ready }
         }
     }
 
+    /// Reachability probes use independent TCP sockets and never reconfigure the Reticulum session.
+    private var editingTCP: Bool {
+        connection.mode == .tcp && (settingsConnectionActive || page == .connection) && identity != nil
+    }
+
+    /// Keep a valid row testable even if a different server is incomplete or already being tested.
+    func canTestTCP(_ server: Gateway) -> Bool {
+        editingTCP && server.valid && connection.servers.contains(server) && checks[server.id] != .testing
+    }
+
+    var canTestAllTCP: Bool { editingTCP && connection.valid && !checks.values.contains(.testing) }
+
+    /// Start one probe per server only for a valid, idle set of rows.
+    func testAllTCP() {
+        guard canTestAllTCP else { return }
+        for server in connection.servers { test(server) }
+    }
+
     /// Ignore stale TCP results after a host, port or screen changes.
     func test(_ server: Gateway) {
-        guard canNavigate, neighbourRequest == nil, settingsConnectionActive || page == .connection, connection.servers.contains(server),
-              let probe = TCPProbe(server: server), checks[server.id] != .testing else { return }
-        if settingsConnectionActive {
-            settingsConnectionSaved = false
-            settingsConnectionIssue = ""
-        }
+        guard canTestTCP(server), let probe = TCPProbe(server: server) else { return }
         checks[server.id] = .testing
         let epoch = checkEpoch
         Task {
