@@ -11,43 +11,89 @@ struct NeighbourDiagram {
         var unknownCount: Int { max(0, entry.hops - 2) }
     }
 
+    /// One final connection per medium. Only a separate one-hop observation supplies direct signal data.
+    struct Link: Identifiable {
+        let medium: String
+        let direct: NeighbourEntry?
+        let forwards: Bool
+        let start: CGPoint
+        let end: CGPoint
+        var id: String { medium }
+
+        static let nameHeight: CGFloat = 18
+        static let rowHeight: CGFloat = 52
+
+        /// Keep both media on one card, each aligned with its own incoming and outgoing arrows.
+        static func centerOffset(index: Int, count: Int) -> CGFloat {
+            guard count > 1 else { return 0 }
+            return nameHeight / 2 + (CGFloat(index) - CGFloat(count - 1) / 2) * rowHeight
+        }
+    }
+
     struct Branch: Identifiable {
         let origins: [Origin]
         let relayFrame: CGRect?
-        let start: CGPoint
-        let end: CGPoint
+        let links: [Link]
         var first: NeighbourEntry { origins[0].entry }
         var id: String { first.id }
     }
 
-    let groups: [[NeighbourEntry]]
+    /// Keep a relay's own announcements on its card, separate from the origins it forwards.
+    struct Group: Equatable {
+        let entries: [NeighbourEntry]
+        let direct: [NeighbourEntry]
+        var first: NeighbourEntry { entries[0] }
+        let media: [String]
+
+        /// Use the same top-to-bottom order for the origin rows, radio labels and outgoing links.
+        init(entries: [NeighbourEntry], direct: [NeighbourEntry] = []) {
+            self.entries = entries
+            self.direct = direct
+            media = Set((entries + direct).map(\.medium)).sorted(by: >)
+        }
+
+        /// Leave space for the name and for each selectable direct reading at the smallest zoom.
+        func span(compact: Bool) -> CGFloat {
+            guard first.relay != nil else { return compact ? 64 : 82 }
+            let rows = CGFloat(entries.count) * (compact ? 40 : 68) + (compact ? 8 : 12)
+            let minimum: CGFloat = direct.isEmpty ? (compact ? 96 : 104) : (media.count == 1 ? 148 : 268)
+            return max(rows, minimum)
+        }
+    }
+
+    let groups: [Group]
     let height: CGFloat
     let compact: Bool
     private var rowHeight: CGFloat { compact ? 40 : 68 }
 
-    /// Share a last hop only when both the relay identity and the medium match.
+    /// Match the full identity, never an announced name, a shortened hash or the hosting device.
     init(direct: [NeighbourEntry], relayed: [NeighbourEntry], compact: Bool = false) {
         self.compact = compact
-        let relays = Dictionary(grouping: relayed) { ($0.relay ?? "") + $0.medium }
-        let grouped = relays.values.map { entries in
-            entries.sorted { $0.hops == $1.hops ? $0.id < $1.id : $0.hops > $1.hops }
+        let byIdentity = Dictionary(grouping: direct, by: \.identity)
+        let byRelay = Dictionary(grouping: relayed) { $0.relay ?? "" }
+        var branches = direct.filter { byRelay[$0.identity] == nil }.map { Group(entries: [$0]) }
+        for (relay, entries) in byRelay {
+            let byMedium = Dictionary(grouping: entries, by: \.medium)
+            let batches = byMedium.keys.sorted(by: >).map { medium in
+                byMedium[medium, default: []].sorted { $0.hops == $1.hops ? $0.id < $1.id : $0.hops > $1.hops }
+            }
+            if let observations = byIdentity[relay] {
+                branches.append(Group(entries: batches.flatMap { $0 }, direct: observations.sorted { $0.id < $1.id }))
+            } else {
+                branches += batches.map { Group(entries: $0) }
+            }
         }
-        groups = (direct.map { [$0] } + grouped).sorted {
-            $0.count == $1.count ? $0[0].id < $1[0].id : $0.count > $1.count
+        groups = branches.sorted {
+            $0.entries.count == $1.entries.count ? $0.first.id < $1.first.id : $0.entries.count > $1.entries.count
         }
-        height = max(compact ? 126 : 212, groups.reduce(CGFloat.zero) { $0 + Self.span($1, compact: compact) })
-    }
-
-    /// Leave room for the relay label even if a single origin is visible.
-    private static func span(_ entries: [NeighbourEntry], compact: Bool) -> CGFloat {
-        if compact { return entries[0].relay == nil ? 64 : max(96, CGFloat(entries.count) * 40 + 8) }
-        return entries[0].relay == nil ? 82 : max(104, CGFloat(entries.count) * 68 + 12)
+        height = max(compact ? 126 : 212, groups.reduce(CGFloat.zero) { $0 + $1.span(compact: compact) })
     }
 
     /// Fit four columns without allocating one placeholder for every reported hop.
     func layout(width: CGFloat, scale: CGFloat) -> (receiver: CGRect, branches: [Branch]) {
         let hubWidth = min(180, width * 0.195)
-        let hubHeight = max(92, CGFloat(groups.count + 1) * 6)
+        let linkCount = groups.reduce(0) { $0 + $1.media.count }
+        let hubHeight = max(92, CGFloat(linkCount + 1) * 6)
         let hub = CGRect(x: width - hubWidth - 1, y: (height * scale - hubHeight) / 2,
                          width: hubWidth, height: hubHeight)
         let cardWidth = min(264, width * 0.295)
@@ -55,16 +101,22 @@ struct NeighbourDiagram {
         let relayX = min(width * 0.60, hub.minX - width * 0.12 - relayWidth)
         let gap = relayX - cardWidth - 1
         let unknownWidth = min(164, gap * 0.68)
-        let total = groups.reduce(CGFloat.zero) { $0 + Self.span($1, compact: compact) }
+        let total = groups.reduce(CGFloat.zero) { $0 + $1.span(compact: compact) }
         var y = (height - total) * scale / 2
+        var linkIndex = 0
         var branches: [Branch] = []
-        for (index, entries) in groups.enumerated() {
-            let span = Self.span(entries, compact: compact) * scale
+        for group in groups {
+            let entries = group.entries
+            let media = group.media
+            let span = group.span(compact: compact) * scale
             let middle = y + span / 2
-            let relayHeight = max(90 * scale, CGFloat(entries.count + 1) * 7)
-            let relay = entries[0].relay.map { _ in
+            let minimum: CGFloat = group.direct.isEmpty ? 0 : (media.count == 1 ? 76 : 142)
+            let relayHeight = min(span - 4, max(minimum, 90 * scale, CGFloat(entries.count + 1) * 7))
+            let relay = group.first.relay.map { _ in
                 CGRect(x: relayX, y: middle - relayHeight / 2, width: relayWidth, height: relayHeight)
             }
+            let batches = Dictionary(grouping: entries, by: \.medium)
+            var seen = [String: Int]()
             let origins = entries.enumerated().map { row, entry in
                 let offset = CGFloat(row) - CGFloat(entries.count - 1) / 2
                 let center = middle + offset * rowHeight * scale
@@ -74,13 +126,24 @@ struct NeighbourDiagram {
                     ? CGRect(x: card.maxX + (gap - unknownWidth) * 0.32, y: center - (compact ? 16 : 20) * scale,
                              width: unknownWidth, height: (compact ? 32 : 40) * scale) : nil
                 let target = relay.map {
-                    CGPoint(x: $0.minX - 2, y: $0.minY + $0.height * CGFloat(row + 1) / CGFloat(entries.count + 1))
+                    let index = media.firstIndex(of: entry.medium) ?? 0
+                    let center = $0.midY + Link.centerOffset(index: index, count: media.count)
+                    let length = media.count == 1 ? $0.height : Link.rowHeight - 2
+                    seen[entry.medium, default: 0] += 1
+                    let fraction = CGFloat(seen[entry.medium, default: 0]) / CGFloat(batches[entry.medium, default: []].count + 1)
+                    return CGPoint(x: $0.minX - 2, y: center + length * (fraction - 0.5))
                 }
                 return Origin(entry: entry, frame: card, unknownFrame: unknown, target: target)
             }
-            let start = CGPoint(x: relay?.maxX ?? origins[0].frame.maxX, y: middle)
-            let end = CGPoint(x: hub.minX - 3, y: hub.minY + hub.height * CGFloat(index + 1) / CGFloat(groups.count + 1))
-            branches.append(Branch(origins: origins, relayFrame: relay, start: start, end: end))
+            let links = media.enumerated().map { index, medium in
+                linkIndex += 1
+                let offset = Link.centerOffset(index: index, count: media.count)
+                let start = CGPoint(x: relay?.maxX ?? origins[0].frame.maxX, y: middle + offset)
+                let end = CGPoint(x: hub.minX - 3, y: hub.minY + hub.height * CGFloat(linkIndex) / CGFloat(linkCount + 1))
+                return Link(medium: medium, direct: group.direct.first { $0.medium == medium },
+                            forwards: relay != nil && batches[medium] != nil, start: start, end: end)
+            }
+            branches.append(Branch(origins: origins, relayFrame: relay, links: links))
             y += span
         }
         return (hub, branches)
@@ -105,8 +168,8 @@ struct NeighbourTopology: View {
         let fit = min(1, max(0.55, available / graph.height))
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 9) {
-                if graph.groups.contains(where: { $0.first?.medium == "LoRa" }) { legend("LoRa") }
-                if graph.groups.contains(where: { $0.first?.medium == "Bluetooth" }) { legend("Bluetooth") }
+                if graph.groups.contains(where: { $0.media.contains("LoRa") }) { legend("LoRa") }
+                if graph.groups.contains(where: { $0.media.contains("Bluetooth") }) { legend("Bluetooth") }
                 if !relayed.isEmpty { legend("Earlier hops") }
                 Spacer(minLength: 4)
                 IconTap(symbol: "minus.magnifyingglass", hint: "Zoom out") {
@@ -196,14 +259,19 @@ struct NeighbourTopology: View {
 
     /// Draw every source separately and merge only the observed last hop.
     @ViewBuilder private func path(_ branch: NeighbourDiagram.Branch, scale: CGFloat, single: Bool) -> some View {
-        let medium = branch.first.medium
-        let bend = branch.relayFrame == nil ? branch.end.x - (branch.end.x - branch.start.x) * 0.19 : nil
-        connection(branch.start, branch.end, medium: medium, bend: bend)
+        ForEach(branch.links) { link in
+            let bend = branch.relayFrame == nil ? link.end.x - (link.end.x - link.start.x) * 0.19 : nil
+            connection(link.start, link.end, medium: link.medium, bend: bend)
+        }
         if let frame = branch.relayFrame, let relay = branch.first.relay {
-            relayCard(relay, medium: medium, single: single, frame: frame)
-            if single {
-                Text(medium).font(.system(size: 12, weight: .semibold)).foregroundStyle(tint(medium))
-                    .position(x: (branch.start.x + branch.end.x) / 2, y: branch.end.y - 14)
+            relayCard(relay, links: branch.links, single: single, frame: frame)
+            if single, branch.links.count == 1, let link = branch.links.first {
+                Text(link.medium).font(.system(size: 12, weight: .semibold)).foregroundStyle(tint(link.medium))
+                    .position(x: (link.start.x + link.end.x) / 2, y: link.end.y - 14)
+                if link.direct != nil {
+                    Text("1 hop").font(.system(size: 12)).foregroundStyle(Color.pale)
+                        .position(x: (link.start.x + link.end.x) / 2, y: link.end.y + 14)
+                }
             }
         }
         ForEach(branch.origins) { origin in
@@ -229,24 +297,68 @@ struct NeighbourTopology: View {
         }
     }
 
-    /// Keep a full relay hash accessible even if its display name is shared.
-    private func relayCard(_ relay: String, medium: String, single: Bool, frame: CGRect) -> some View {
+    /// Only a relay's own one-hop record can open a direct inspector or supply its signal.
+    private func relayCard(_ relay: String, links: [NeighbourDiagram.Link], single: Bool, frame: CGRect) -> some View {
         let label = names[relay] ?? shortID(relay)
-        let detail = "Last relay, \(names[relay] ?? "") \(relay), \(medium)"
-        return VStack(spacing: 3) {
-            if frame.height >= 72 {
-                Image(systemName: "antenna.radiowaves.left.and.right")
-                    .font(.system(size: 18)).foregroundStyle(tint(medium))
+        let mixed = links.count > 1
+        let color = mixed ? Color.ice : tint(links[0].medium)
+        let selected = selection.map { entry in links.contains { $0.direct?.id == entry.id } } ?? false
+        let rowHeight = mixed ? NeighbourDiagram.Link.rowHeight : frame.height
+        return VStack(spacing: 0) {
+            if mixed { relayName(label).frame(height: NeighbourDiagram.Link.nameHeight) }
+            ForEach(links) { link in
+                if let entry = link.direct {
+                    let role = link.forwards ? "Direct · Relay" : "Direct"
+                    observationButton(entry, role: role) {
+                        VStack(spacing: 2) {
+                            if !mixed {
+                                if frame.height >= 82 && single { relayIcon(color) }
+                                relayName(label)
+                            }
+                            if mixed || !single {
+                                Text("\(entry.medium) · 1 hop").foregroundStyle(tint(entry.medium))
+                            }
+                            Text(role).foregroundStyle(Color.pale)
+                            if let signal = signalText(entry) {
+                                Text(signal).monospacedDigit().foregroundStyle(tint(entry.medium))
+                            }
+                        }
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .background(selection?.id == entry.id ? Color.coral.opacity(0.18) : .clear,
+                                    in: RoundedRectangle(cornerRadius: 10))
+                        .contentShape(Rectangle())
+                    }
+                    .frame(height: rowHeight)
+                } else {
+                    let detail = "Last relay, \(names[relay] ?? "") \(relay), \(link.medium)"
+                    VStack(spacing: 3) {
+                        if !mixed {
+                            if frame.height >= 72 { relayIcon(color) }
+                            relayName(label)
+                        }
+                        Text(single && !mixed ? "Last relay" : "Relay · \(link.medium)").foregroundStyle(Color.pale)
+                    }
+                    .frame(height: rowHeight)
+                    .accessibilityElement(children: .ignore).accessibilityLabel(detail).help(detail)
+                }
             }
-            Text(label).font(.system(size: 14, weight: .semibold)).truncationMode(.middle)
-            Text(single ? "Last relay" : "Relay · \(medium)").font(.system(size: 12)).foregroundStyle(Color.pale)
         }
-        .lineLimit(1).minimumScaleFactor(0.82).padding(.horizontal, 4)
+        .font(.system(size: 12)).lineLimit(1).minimumScaleFactor(0.75).padding(.horizontal, 4)
         .frame(width: frame.width, height: frame.height)
         .background(Color.navy, in: RoundedRectangle(cornerRadius: 12))
-        .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(tint(medium)))
+        .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(selected ? Color.coral : color))
         .position(x: frame.midX, y: frame.midY)
-        .accessibilityElement(children: .ignore).accessibilityLabel(detail).help(detail)
+    }
+
+    /// Keep a relay recognizable in narrow graphs without repeating its name for each medium.
+    private func relayName(_ label: String) -> some View {
+        Text(label).font(.system(size: 14, weight: .semibold)).truncationMode(.middle)
+    }
+
+    /// Use the same antenna for relays with and without a direct reading.
+    private func relayIcon(_ color: Color) -> some View {
+        Image(systemName: "antenna.radiowaves.left.and.right")
+            .font(.system(size: 18)).foregroundStyle(color).accessibilityHidden(true)
     }
 
     /// A reported hop count is not evidence that two paths used the same intermediate devices.
@@ -303,19 +415,39 @@ struct NeighbourTopology: View {
         .accessibilityElement(children: .combine)
     }
 
+    /// Format the most recent signal from this observation only. Bluetooth has no SNR.
+    private func signalText(_ entry: NeighbourEntry) -> String? {
+        let strength = entry.rssi.first.flatMap { $0 }.map { "\($0.formatted()) dBm" }
+        let noise = entry.snr.first.flatMap { $0 }.map { "\($0.formatted()) dB" }
+        let values = [strength, noise].compactMap { $0 }
+        return values.isEmpty ? nil : values.joined(separator: " · ")
+    }
+
+    /// Share keyboard activation and the full observation label between origin and relay cards.
+    private func observationButton(_ entry: NeighbourEntry, role: String? = nil,
+                                   @ViewBuilder label: () -> some View) -> some View {
+        let name = names[entry.identity] ?? "Identity"
+        let hops = entry.hops == 1 ? "1 hop" : "\(entry.hops) hops"
+        let source = entry.relay.map { "via relay \(names[$0] ?? "") \($0), last hop" }
+            ?? (role ?? "Direct")
+        let detail = ["\(name) \(entry.identity)", hops, entry.medium, source,
+                      entry.device.map { "app on device \($0)" }, signalText(entry) ?? "Signal not reported"]
+            .compactMap { $0 }.joined(separator: ", ")
+        return Button { selection = entry } label: { label() }
+            .buttonStyle(.plain)
+            .accessibilityLabel(detail)
+            .accessibilityHint("Show the observation details below the graph.")
+            .accessibilityAddTraits(selection?.id == entry.id ? .isSelected : [])
+            .help(detail)
+    }
+
     /// Select an origin and its measured leg. Never transfer one origin's signal to another.
     private func observation(_ entry: NeighbourEntry, scale: CGFloat) -> some View {
         let selected = entry.id == selection?.id
         let name = names[entry.identity]
         let hops = entry.hops == 1 ? "1 hop" : "\(entry.hops) hops"
         let strength = entry.rssi.first.flatMap { $0 }.map { "\($0.formatted()) dBm" } ?? "—"
-        let noise = entry.snr.first.flatMap { $0 }.map { " · \($0.formatted()) dB" } ?? ""
-        let source = entry.relay.map { "via relay \(names[$0] ?? "") \($0), last hop" }
-            ?? entry.device.map { "app on device \($0)" } ?? "direct"
-        let detail = "\(name ?? "Identity") \(entry.identity), \(hops), \(entry.medium), \(source), \(strength)\(noise)"
-        return Button {
-            selection = entry
-        } label: {
+        return observationButton(entry) {
             VStack(alignment: .leading, spacing: 1) {
                 HStack(spacing: 4) {
                     if entry.device != nil { Image(systemName: "app") }
@@ -329,7 +461,7 @@ struct NeighbourTopology: View {
                     }
                 }
                 if !compact && scale >= 0.75 {
-                    Text((entry.relay == nil ? "" : "Last hop ") + strength + noise)
+                    Text((entry.relay == nil ? "" : "Last hop ") + (signalText(entry) ?? "—"))
                         .foregroundStyle(tint(entry.medium)).minimumScaleFactor(0.85)
                 }
             }
@@ -339,11 +471,6 @@ struct NeighbourTopology: View {
             .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(selected ? Color.coral : .clear))
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
-        .accessibilityLabel(detail)
-        .accessibilityHint("Show the observation details below the graph.")
-        .accessibilityAddTraits(selected ? .isSelected : [])
-        .help(detail)
     }
 
     /// Keep both ends visible in small marks. The full label is available on focus and hover.
