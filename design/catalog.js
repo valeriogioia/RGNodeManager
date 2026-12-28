@@ -237,6 +237,8 @@ function telemetryExamples() {
         ["TelemetryHistory", "Counter history", "Keep each cumulative reading and break the line when a counter resets."],
         ["NeighbourTopology", "Combined", "Open here. Keep separate times and refresh actions for the route and radio observations."],
         ["NeighbourNamesTopology", "Radio observations", "Group by last relay and medium. Keep the signal on the last radio hop."],
+        ["TopologyDirectRelay", "Direct neighbour and relay", "Show both roles on the same identity. Select the card to inspect the direct signal."],
+        ["TopologyRelayMedia", "One relay on two media", "Keep each medium’s signal and outgoing arrow on its own row."],
         ["TopologyActive", "Active route", "Show the Mac’s request and the board’s reply from one exchange."],
         ["TopologyIndirect", "Last successful exchange", "Keep the last pair after a failed request and explain the warning."],
         ["TopologyReplyOnly", "Reply only", "Leave the request arrow out when an older reading lacks the outgoing path."],
