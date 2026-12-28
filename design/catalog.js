@@ -239,6 +239,8 @@ function telemetryExamples() {
         ["NeighbourNamesTopology", "Radio observations", "Group by last relay and medium. Keep the signal on the last radio hop."],
         ["TopologyDirectRelay", "Direct neighbour and relay", "Show both roles on the same identity. Select the card to inspect the direct signal."],
         ["TopologyRelayMedia", "One relay on two media", "Keep each medium’s signal and outgoing arrow on its own row."],
+        ["NeighbourSignal", "Signal ratings", "Keep the latest RSSI and SNR values, text ratings and the spreading factor caveat together."],
+        ["NeighbourSignalUnknown", "Spreading factor unavailable", "Keep the SNR value visible and explain how to obtain a rating."],
         ["TopologyActive", "Active route", "Show the Mac’s request and the board’s reply from one exchange."],
         ["TopologyIndirect", "Last successful exchange", "Keep the last pair after a failed request and explain the warning."],
         ["TopologyReplyOnly", "Reply only", "Leave the request arrow out when an older reading lacks the outgoing path."],
