@@ -16,7 +16,7 @@ const groups = [
         ["add", "Add node", "plus", "friendly name telemetry address NodeDetailsFields"],
         ["radio", "Node settings", "radio", "LoRa editor fields TX Power draft"],
         ["review", "Review changes", "review", "send trial PanelView"],
-        ["telemetry", "Telemetry", "chart", "History chart CSV overview readings reply route network radio CRC firmware transfer"],
+        ["telemetry", "Telemetry", "chart", "History chart CSV overview readings reply route network radio CRC firmware transfer topology combined neighbours active route TCP ManagerRouteDiagram NeighbourTopology RouteField"],
         ["firmware", "Firmware update", "download", "install firmware board"],
         ["settings", "App Settings", "settings", "General updater auto download Local identity Connection Reticulum TCP storage release key"],
     ]],
@@ -87,7 +87,7 @@ const screens = {
     add: ["Add node", "Add", 1280, "NodeDetails", "Ask only for Telemetry Address (LXMF) and an optional friendly name.", "The name lives on the Mac. The board may supply a name after a read. Keep storage for the shared identity distinct from this node’s address.", "NodeDetailsFields · Entry · IconTap", "radio"],
     radio: ["Node settings", "LoRa", 1280, "Editor", "Show the selected node, the freshness of the values and the unsent draft together.", "Use the settings schema to build rows. Keep the byte count and Review changes reachable while the form scrolls. Allow a retry to fill in missing values without losing edits.", "SettingsView · BlockView · EditorField", "review"],
     review: ["Review changes", "Review", 520, "Editor", "Let the user verify the destination and each change before sending.", "Show the old and proposed values with a direction arrow. Describe secret changes with words such as “Updated”. Explain the restart and keep the return path to editing.", "PanelView · AddressRow · Action", "states"],
-    telemetry: ["Telemetry", "Telemetry", 1280, "TelemetryPanel", "Keep the last successful sample visible while waiting for the next reply.", "Pair readings with units and time. Leave gaps for unavailable measurements. Keep Overview, Radio & traffic, Network, History and Setup scoped to the current node.", "TelemetryPanel · TelemetryPlot · TelemetryMeter", "firmware"],
+    telemetry: ["Telemetry", "Telemetry", 1280, "TelemetryPanel", "Keep the last successful sample visible while waiting for the next reply.", "Pair readings with units and time. Leave gaps for unavailable measurements. Keep Overview, Radio & traffic, Network, Neighbours, History and Setup scoped to the current node.", "TelemetryPanel · TelemetryPlot · TelemetryMeter", "firmware"],
     firmware: ["Firmware update", "Firmware", 520, "FirmwarePanel", "Confirm the target board and image before starting a firmware transfer.", "Show the first interface and hop count. Explain the radio delay and warn about indirect routes without blocking installation. Keep checking, transfer, restart and verification distinct. Preserve stop and quit protections. App updates have their own confirmation.", "FirmwarePanel · PanelView", "settings"],
 };
 const colors = [
@@ -235,9 +235,17 @@ function telemetryExamples() {
         ["TelemetryNetwork", "Network activity", "Compare the selected counter with both lists over the same period."],
         ["TelemetryRadio", "Radio health", "Bars show hourly CRC errors. A point at zero distinguishes a quiet hour from a gap."],
         ["TelemetryHistory", "Counter history", "Keep each cumulative reading and break the line when a counter resets."],
+        ["NeighbourTopology", "Combined", "Open here. Keep separate times and refresh actions for the route and radio observations."],
+        ["NeighbourNamesTopology", "Radio observations", "Group by last relay and medium. Keep the signal on the last radio hop."],
+        ["TopologyActive", "Active route", "Show the Mac’s request and the board’s reply from one exchange."],
+        ["TopologyIndirect", "Last successful exchange", "Keep the last pair after a failed request and explain the warning."],
+        ["TopologyReplyOnly", "Reply only", "Leave the request arrow out when an older reading lacks the outgoing path."],
+        ["TopologyPartial", "Partial radio data", "Keep the complete route visible while the radio snapshot is partial."],
+        ["TopologyRadioOff", "Radio collection off", "Keep route refresh available when telemetry access permits it."],
     ];
     return '<section><div class="bar"><h2>Telemetry examples</h2>' + sources("TelemetryActivity") +
-        sources("TelemetryChart") + '</div>' + examples.map(([file, label, note]) =>
+        sources("TelemetryChart") + sources("ManagerRouteDiagram") + sources("NeighbourTopology") +
+        sources("TelemetryRoute") + '</div>' + examples.map(([file, label, note]) =>
             '<figure class="specimen">' + picture("../docs/screenshots/" + file, note, label, 1280, "preview") +
             '<figcaption class="caption">' + label + ' · ' + note + '</figcaption></figure>').join("") +
         picture("examples/TelemetryPartial", "Timeout after a partial reply", "Partial telemetry", 940, "preview") + '</section>';
