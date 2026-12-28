@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 1.3.0 - 2026-12-28
+
 ### Radio signal indicators
 
 Neighbour details show an indicative rating for the latest RSSI and, when the node's spreading factor is known, SNR. The ratings do not measure packet loss or prove link stability.
