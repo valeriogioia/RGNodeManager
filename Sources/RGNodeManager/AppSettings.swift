@@ -128,6 +128,7 @@ private struct GeneralSettings: View {
 
 /// Keep consent, progress and cancellation identical in the main window and Settings.
 private struct UpdateStatus: View {
+    @EnvironmentObject private var model: Manager
     @ObservedObject var updates: AppUpdates
     let compact: Bool
     @State private var confirmation: AppRelease?
@@ -199,9 +200,14 @@ private struct UpdateStatus: View {
                     Text("Verifying the update…")
                 }
             case .ready(let release):
-                if updates.discardFailed {
+                if updates.restartFailed {
+                    Label("Couldn’t restart Manager. Quit and reopen the app to install the update.", systemImage: "exclamationmark.triangle")
+                        .foregroundStyle(Color.amber)
+                } else if updates.discardFailed {
                     Label("Couldn’t remove the update. It’s still scheduled.", systemImage: "exclamationmark.triangle")
                         .foregroundStyle(Color.amber)
+                } else if let reason = model.restartBlocker {
+                    Label("\(release.tag) is ready. \(reason)", systemImage: "info.circle").foregroundStyle(Color.pale)
                 } else {
                     Label("\(release.tag) is ready. It will install the next time you open Manager.", systemImage: "checkmark.circle")
                         .foregroundStyle(Color.ok)
@@ -230,7 +236,12 @@ private struct UpdateStatus: View {
             case .downloading:
                 Action("Cancel", "xmark.circle", .link, 30) { updates.cancelDownload() }
             case .ready:
-                Action("Cancel update", "xmark.circle", .link, 30) { updates.removePending() }
+                HStack(spacing: 16) {
+                    Action("Restart now", "arrow.clockwise", .primary, 32) { updates.restartNow() }
+                        .disabled(model.restartBlocker != nil)
+                        .accessibilityHint("Restart RGNode Manager to install the app update.")
+                    Action("Cancel update", "xmark.circle", .link, 30) { updates.removePending() }
+                }
             case .unavailable:
                 if compact {
                     Action("Try again", "arrow.clockwise", .link, 30) {

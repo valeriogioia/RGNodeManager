@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+### Restart to install an app update
+
+Choose **Restart now** in the banner or **Settings → General** after an update has been verified. You can also keep working and install it on the next launch.
+
+### TCP connection tests
+
+Use **Test** or **Test all** while Manager is busy, including during a neighbour refresh. Testing TCP servers leaves the current Reticulum connection and any work in progress intact.
+
 ## 1.1.0 - 2026-12-28
 
 ### Telemetry setup
