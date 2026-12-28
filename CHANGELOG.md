@@ -6,6 +6,10 @@
 
 Open **Telemetry (LXMF) → Setup** to edit the announce interval and all four requester addresses. **This Mac** identifies the LXMF address Manager uses on this Mac.
 
+### Confirm telemetry access removal
+
+When an edit removes this Mac’s last requester entry, review the full LXMF address and confirm the loss of telemetry and radio neighbour access before sending. Moving the address to another slot needs no extra confirmation.
+
 ## 1.0.1 - 2026-12-27
 
 ### Automatic radio neighbour names

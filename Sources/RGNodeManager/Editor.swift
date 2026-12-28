@@ -320,7 +320,7 @@ struct PanelView: View {
             case .identity: identity
             case .firmware: FirmwarePanel()
             case .editNode: EditSavedNode()
-            case .review: review
+            case .review: SettingsReview()
             case .sending: sending
             case .success:
                 Image(systemName: "checkmark.circle.fill").font(.system(size: 40)).foregroundStyle(Color.ok)
@@ -351,7 +351,8 @@ struct PanelView: View {
             case .none: EmptyView()
             }
         }
-        .font(.system(size: 15)).foregroundStyle(.white).padding(28)
+        .font(.system(size: 15)).foregroundStyle(.white).padding(.horizontal, 28)
+        .padding(.vertical, m.panel == .review && m.telemetryRemoval != nil ? 16 : 28)
         .frame(width: 520).background(Color.base).tint(Color.coral)
         .interactiveDismissDisabled(m.panel == .sending || m.managingKey || m.firmwareBusy)
     }
@@ -367,59 +368,6 @@ struct PanelView: View {
             Action("Done", "", .primary) { m.panel = nil }
                 .keyboardShortcut(.defaultAction).disabled(m.managingKey)
         }
-    }
-
-    private var review: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            Heading("Review changes")
-            HStack {
-                Text(m.node.name).foregroundStyle(Color.pale).lineLimit(1)
-                Spacer()
-                AddressRow(address: m.node.id, compact: true)
-            }
-            Line()
-            ScrollView {
-                VStack(spacing: 0) {
-                    ForEach(m.modified) { field in
-                        VStack(alignment: .leading, spacing: 6) {
-                            Text(reviewLabel(field)).fontWeight(.semibold)
-                            HStack(alignment: .top, spacing: 10) {
-                                Text(reviewValue(field, proposed: false)).foregroundStyle(Color.pale)
-                                Image(systemName: "arrow.right")
-                                Text(reviewValue(field, proposed: true)).foregroundStyle(Color.ice).fontWeight(
-                                    .semibold)
-                            }.fixedSize(horizontal: false, vertical: true)
-                        }.frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 9)
-                        Line()
-                    }
-                }
-            }.frame(height: CGFloat(min(m.modified.count, 3)) * 68)
-            Note(
-                "The node will restart. Keep the app open while it checks and confirms the settings. Unconfirmed changes revert when the trial expires.",
-                "info.circle", .amber)
-            Action("Send via LXMF", "paperplane", .primary, 44, wide: true) { m.send() }.disabled(!m.readyToSend)
-            Action("Keep editing", "", .link, 30, wide: true) { m.panel = nil }.keyboardShortcut(.cancelAction)
-        }
-    }
-
-    /// Disambiguate repeated host and port labels across backbones.
-    private func reviewLabel(_ field: Field) -> String {
-        if let block = blocks.first(where: { $0.area == .peers && $0.fields.contains { $0.id == field.id } }),
-            !field.id.hasPrefix("peer")
-        {
-            return "\(block.title) · \(field.label)"
-        }
-        return field.label
-    }
-
-    /// Describe a change without including either a saved or proposed secret.
-    private func reviewValue(_ field: Field, proposed: Bool) -> String {
-        if field.secret {
-            if proposed { return m.changes[field.id] == "" ? "Clear saved value" : "Updated" }
-            return m.node.settings[field.id] == "set" ? "Saved" : "Empty"
-        }
-        let value = proposed ? m.value(field.id) : (m.node.settings[field.id] ?? "")
-        return value.isEmpty ? "Empty" : value
     }
 
     private var sending: some View {
@@ -445,5 +393,99 @@ struct PanelView: View {
                 m.cancelTrial()
             }.disabled(m.cancelling || m.progressStep >= 3)
         }
+    }
+}
+
+/// Keep consent local to one presentation. Dismissing the review leaves only the draft.
+private struct SettingsReview: View {
+    @EnvironmentObject private var m: Manager
+    @State private var confirmedRemoval: TelemetryRemoval?
+
+    var body: some View {
+        let removal = m.telemetryRemoval
+        VStack(alignment: .leading, spacing: removal == nil ? 16 : 8) {
+            Heading("Review changes")
+            HStack {
+                Text(m.node.name).foregroundStyle(Color.pale).lineLimit(1)
+                Spacer()
+                AddressRow(address: m.node.id, compact: true)
+            }
+            Line()
+            ScrollView {
+                VStack(spacing: 0) {
+                    if let removal, m.modified.count > 1 {
+                        warning(removal).padding(.bottom, 8)
+                    }
+                    ForEach(m.modified) { field in
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text(reviewLabel(field)).fontWeight(.semibold)
+                            HStack(alignment: .top, spacing: 10) {
+                                Text(reviewValue(field, proposed: false)).foregroundStyle(Color.pale)
+                                Image(systemName: "arrow.right")
+                                Text(reviewValue(field, proposed: true)).foregroundStyle(Color.ice).fontWeight(
+                                    .semibold)
+                            }.fixedSize(horizontal: false, vertical: true)
+                        }.frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 9)
+                        Line()
+                    }
+                    if let removal, m.modified.count == 1 {
+                        warning(removal).padding(.top, 10)
+                    }
+                }
+            }
+            .frame(height: removal == nil ? CGFloat(min(m.modified.count, 3)) * 68 : 332)
+            Note(
+                "The node will restart. Keep Manager open until it confirms the changes. Unconfirmed changes revert automatically.",
+                "info.circle", .amber)
+            Action("Send via LXMF", "paperplane", .primary, 44, wide: true) {
+                m.send(confirmedRemoval: confirmedRemoval)
+            }.disabled(!m.canSubmitReview(confirmedRemoval: confirmedRemoval))
+            Action("Keep editing", "", .link, 30, wide: true) { m.panel = nil }.keyboardShortcut(.cancelAction)
+        }
+    }
+
+    /// Explain exactly which address and which readings are affected before sending anything.
+    private func warning(_ removal: TelemetryRemoval) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Label("Remove telemetry access for this Mac?", systemImage: "exclamationmark.triangle")
+                .font(.system(size: 18, weight: .bold)).foregroundStyle(Color.amber)
+                .accessibilityAddTraits(.isHeader)
+            Text("You removed this LXMF address from \(m.node.name)’s list of authorized telemetry requesters.")
+            AddressRow(address: removal.address)
+            Text("RGNode Manager uses this address to read telemetry from \(m.node.name) on this Mac.")
+            Text("If you apply these changes, this Mac will **lose access** to telemetry and radio neighbour data from this node.")
+            Line()
+            Toggle("I understand and want to remove this address.", isOn: Binding(
+                get: { confirmedRemoval == removal },
+                set: { confirmedRemoval = $0 ? removal : nil }
+            ))
+            .toggleStyle(.checkbox)
+            .accessibilityHint("Confirm to enable Send via LXMF. Choose Keep editing to go back without sending.")
+        }
+        .fixedSize(horizontal: false, vertical: true)
+        .padding(12).frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color.amber.opacity(0.07), in: RoundedRectangle(cornerRadius: 10))
+        .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Color.amber))
+    }
+
+    /// Disambiguate repeated host and port labels across backbones.
+    private func reviewLabel(_ field: Field) -> String {
+        if let block = blocks.first(where: { $0.area == .peers && $0.fields.contains { $0.id == field.id } }),
+            !field.id.hasPrefix("peer")
+        {
+            return "\(block.title) · \(field.label)"
+        }
+        return field.label
+    }
+
+    /// Describe a change without including either a saved or proposed secret.
+    private func reviewValue(_ field: Field, proposed: Bool) -> String {
+        if field.secret {
+            if proposed { return m.changes[field.id] == "" ? "Clear saved value" : "Updated" }
+            return m.node.settings[field.id] == "set" ? "Saved" : "Empty"
+        }
+        let value = proposed ? m.value(field.id) : (m.node.settings[field.id] ?? "")
+        if field.address && proposed && value.isEmpty { return "Removed" }
+        return value.isEmpty ? "Empty" : value
     }
 }

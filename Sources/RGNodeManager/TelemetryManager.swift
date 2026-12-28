@@ -40,6 +40,13 @@ extension Device {
     }
 }
 
+/// Bind consent to the local identity, board and exact requester list under review.
+struct TelemetryRemoval: Equatable {
+    let nodeID: String
+    let address: String
+    let requesters: [String]
+}
+
 extension Manager {
     typealias TelemetryTransport = @MainActor (String, @escaping EngineClient.Update) async throws -> EngineReply
 
@@ -51,6 +58,19 @@ extension Manager {
 
     var telemetrySetupKnown: Bool {
         telemetrySetupFields.allSatisfy { received.contains($0) && !unsupported.contains($0) && node.settings[$0] != nil }
+    }
+
+    /// Only a live, supported slot can prove this Mac will retain access after a partial read.
+    var telemetryRemoval: TelemetryRemoval? {
+        let address = profile.identity.lowercased()
+        guard validHash(address) else { return nil }
+        let slots = TelemetrySchedule.requesters.filter { received.contains($0) && !unsupported.contains($0) }
+        guard slots.contains(where: { changes[$0] != nil && node.settings[$0]?.lowercased() == address }) else {
+            return nil
+        }
+        let proposed = slots.map { value($0).lowercased() }
+        guard !proposed.contains(address) else { return nil }
+        return TelemetryRemoval(nodeID: node.id, address: address, requesters: proposed)
     }
 
     /// Prepare a permission only with verified fields and an empty slot. Never overwrite another requester.

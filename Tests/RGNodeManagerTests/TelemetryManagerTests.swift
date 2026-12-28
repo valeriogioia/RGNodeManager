@@ -188,3 +188,74 @@ import Testing
     #expect(!TelemetrySample(values: ["3": 3], duration: 1, failure: "Failed").valid)
     #expect(!TelemetrySample(values: ["2": Int64.max], duration: 1).valid)
 }
+
+/// No send path can remove this Mac without reviewing the same node, address and proposed list.
+@Test @MainActor func telemetryRemovalRequiresMatchingConsent() throws {
+    let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: dir) }
+    let m = try telemetryManager(dir)
+    m.profile.nodes[0].settings["requester2"] = m.profile.identity.uppercased()
+    m.edit("requester2", "")
+    let removal = try #require(m.telemetryRemoval)
+    #expect(removal.address == m.profile.identity && removal.nodeID == m.node.id && m.readyToSend)
+    #expect(!m.canSubmitReview(confirmedRemoval: removal))
+    m.panel = .review
+    m.send()
+    #expect(m.panel == .review && m.changes == ["requester2": ""])
+    #expect(!m.canSubmitReview(confirmedRemoval: nil))
+    #expect(m.canSubmitReview(confirmedRemoval: removal))
+    m.profile.current = 1
+    #expect(!m.canSubmitReview(confirmedRemoval: removal))
+    m.profile.current = 0
+    m.edit("requester2", m.profile.nodes[1].id)
+    #expect(!m.canSubmitReview(confirmedRemoval: removal))
+    #expect(!m.canSubmitReview(confirmedRemoval: nil))
+    let replacement = try #require(m.telemetryRemoval)
+    #expect(m.canSubmitReview(confirmedRemoval: replacement))
+    m.panel = nil
+    #expect(!m.canSubmitReview(confirmedRemoval: replacement))
+    #expect(m.node.allowsTelemetry(from: m.profile.identity))
+}
+
+/// Keep ordinary reviews unchanged when an address moves, has a duplicate, or is restored in the draft.
+@Test @MainActor func telemetryRemovalFollowsAllFourSlots() throws {
+    let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: dir) }
+    let m = try telemetryManager(dir)
+    let address = m.profile.identity
+    m.panel = .review
+    m.edit("requester1", m.profile.nodes[1].id)
+    #expect(m.telemetryRemoval == nil && m.canSubmitReview(confirmedRemoval: nil))
+    m.edit("requester2", "")
+    m.edit("requester4", address.uppercased())
+    #expect(m.telemetryRemoval == nil && m.canSubmitReview(confirmedRemoval: nil))
+    m.edit("requester4", "")
+    #expect(m.telemetryRemoval != nil)
+    m.profile.nodes[0].settings["requester3"] = address
+    #expect(m.telemetryRemoval == nil)
+    m.edit("requester3", "")
+    #expect(m.telemetryRemoval != nil)
+    m.edit("requester2", address)
+    #expect(m.telemetryRemoval == nil)
+    m.changes.removeAll()
+    #expect(m.telemetryRemoval == nil && !m.readyToSend)
+}
+
+/// An old duplicate in the cache cannot silently bypass the warning after a partial settings read.
+@Test @MainActor func telemetryRemovalIgnoresUnverifiedDuplicates() throws {
+    let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: dir) }
+    let m = try telemetryManager(dir)
+    m.profile.nodes[0].settings["requester4"] = m.profile.identity
+    m.received.remove("requester4")
+    m.edit("requester2", "")
+    #expect(m.telemetryRemoval != nil)
+    m.received.insert("requester4")
+    m.unsupported.insert("requester4")
+    #expect(m.telemetryRemoval != nil)
+    m.unsupported.remove("requester4")
+    #expect(m.telemetryRemoval == nil)
+    m.changes.removeAll()
+    m.edit("telemetry", "Disabled")
+    #expect(m.telemetryRemoval == nil)
+}
