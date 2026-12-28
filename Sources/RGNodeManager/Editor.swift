@@ -60,17 +60,27 @@ struct EditorField: View {
     private var cached: Bool { m.node.settings[field.id] != nil }
     private var available: Bool { cached && !unsupported && m.received.contains(field.id) }
     private var changed: Bool { m.changes[field.id] != nil }
+    private var thisMac: Bool {
+        field.address && available && validHash(m.profile.identity)
+            && m.value(field.id).lowercased() == m.profile.identity.lowercased()
+    }
     private var savedSecret: Bool { field.secret && m.node.settings[field.id] == "set" }
     private var clearing: Bool { savedSecret && m.changes[field.id] == "" }
     private var binding: Binding<String> {
         Binding(get: { m.value(field.id) }, set: { m.edit(field.id, $0) })
     }
 
+    private var caption: String {
+        if field.id == "name" { return "Name on board" }
+        if field.address { return "Requester \(field.id.dropFirst("requester".count))" }
+        return field.label
+    }
+
     private var hint: String {
         if clearing { return "Will be cleared" }
         if savedSecret { return "Leave blank to keep saved value" }
         if field.secret { return "No saved value" }
-        if field.address { return "Optional · 32 hex characters" }
+        if field.address { return "LXMF address" }
         return ""
     }
 
@@ -78,7 +88,11 @@ struct EditorField: View {
         let error = changed ? field.error(m.value(field.id)) : nil
         VStack(alignment: .leading, spacing: 6) {
             HStack {
-                Caption(field.id == "name" ? "Name on board" : field.label)
+                Caption(caption)
+                if thisMac {
+                    Label("This Mac", systemImage: "laptopcomputer")
+                        .font(.system(size: 14, weight: .semibold)).foregroundStyle(Color.ice)
+                }
                 Spacer(minLength: 0)
                 if !available && cached && !unsupported {
                     Text("Cached").font(.caption).foregroundStyle(Color.amber)
@@ -98,17 +112,22 @@ struct EditorField: View {
             }
             if cached && !unsupported {
                 Entry(
-                    title: field.label, text: binding, hint: hint, options: field.choices, secret: field.secret,
+                    title: thisMac ? "\(field.label), this Mac" : field.label,
+                    text: binding, hint: hint, options: field.choices, secret: field.secret,
                     changed: changed, mono: field.address, invalid: error != nil
                 )
                 .overlay(alignment: .trailing) {
-                    if field.id == "tx" {
+                    if thisMac {
+                        IconTap(symbol: "doc.on.doc", hint: "Copy this Mac’s LXMF address") {
+                            m.copy(m.profile.identity)
+                        }.padding(.trailing, 5)
+                    } else if (field.id == "tx" || field.id == "interval"), let limits = field.limits {
                         Stepper(
-                            "TX Power",
+                            field.label,
                             value: Binding(
-                                get: { Int(binding.wrappedValue) ?? 2 },
+                                get: { Int(binding.wrappedValue) ?? Int(limits.lowerBound) },
                                 set: { binding.wrappedValue = String($0) }
-                            ), in: 2...30
+                            ), in: Int(limits.lowerBound)...Int(limits.upperBound)
                         ).labelsHidden().padding(.trailing, 10)
                     }
                 }

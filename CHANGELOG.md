@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Telemetry setup
+
+Open **Telemetry (LXMF) → Setup** to edit the announce interval and all four requester addresses. **This Mac** identifies the LXMF address Manager uses on this Mac.
+
 ## 1.0.1 - 2026-12-27
 
 ### Automatic radio neighbour names

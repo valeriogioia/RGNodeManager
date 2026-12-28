@@ -1,14 +1,5 @@
 import SwiftUI
 
-extension Block {
-    /// Keep a single schema field for review and encoding while exposing its switch above the disclosure.
-    var withoutNeighbourSwitch: Block {
-        var result = self
-        result.rows = rows.map { $0.filter { $0.id != "telemetry_neighbours" } }.filter { !$0.isEmpty }
-        return result
-    }
-}
-
 /// Edit only a verified setting. Enabling collection never assigns a requester.
 struct NeighbourSetting: View {
     @EnvironmentObject private var m: Manager
@@ -45,8 +36,11 @@ struct NeighbourSetting: View {
                 if !allowed {
                     Note("Enable telemetry and list a requester to collect radio observations. Updater access alone does not grant permission to read them.", "lock", .amber)
                 }
-                Note("The node records LoRa and Bluetooth announces in memory. Review changes to apply this setting. Restarting clears both tables.", "antenna.radiowaves.left.and.right")
+                if m.changes[field] != nil {
+                    Note("Restarting clears the node’s LoRa and Bluetooth observations.", "antenna.radiowaves.left.and.right")
+                }
             }
-        }.telemetryInset()
+        }
+        .help("The node records LoRa and Bluetooth announces in memory. Restarting clears both tables.")
     }
 }
