@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Three topology views
+
+**Telemetry → Neighbours** opens in **Combined**. Compare the Mac’s last telemetry exchange with the radio announcements the board heard. **Active route** separates the request from the reply, including the first interface and hop count when available. **Radio observations** keeps signal readings, relay groups and filters. Use **Refresh route** for a fresh telemetry reading or **Refresh neighbours** for the radio tables. Both share the node’s one-minute limit.
+
 ## 1.1.0 - 2026-12-28
 
 ### Telemetry setup

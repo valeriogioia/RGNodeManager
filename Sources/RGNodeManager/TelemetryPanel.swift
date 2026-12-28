@@ -16,6 +16,9 @@ struct TelemetryPanel: View {
     @State private var tab = TelemetryTab.overview
     @State private var historyCounter: TelemetryCounter?
     @State private var full = false
+    @State private var neighbours = NeighbourPresentation()
+
+    private var routeOnly: Bool { tab == .neighbours && !neighbours.showsRadio }
 
     /// A deep link into telemetry still opens on the selected node.
     init(initialTab: TelemetryTab = .overview) {
@@ -117,7 +120,7 @@ struct TelemetryPanel: View {
             }.disabled(request.stopping)
         } else if m.neighbourRequest != nil {
             EmptyView()
-        } else if tab == .neighbours {
+        } else if tab == .neighbours && !routeOnly {
             if m.neighbourBlock != nil {
                 Action("Open setup", "gearshape", .outline, 36) { tab = .setup }
             } else {
@@ -130,18 +133,10 @@ struct TelemetryPanel: View {
                     m.refreshNeighbours(full: full)
                 }.disabled(!m.canRefreshNeighbours)
             }
-        } else if needsSetup && tab != .setup && (last != nil || tab == .history) {
+        } else if needsSetup && tab != .setup && (last != nil || tab == .history || routeOnly) {
             Action("Set up telemetry", "gearshape", .outline, 36) { tab = .setup }
         } else if !needsSetup {
-            TimelineView(.periodic(from: .now, by: 1)) { tick in
-                let seconds = TelemetrySchedule.cooldown(for: m.node, now: tick.date)
-                Action(seconds > 0 ? "Read in \(seconds) s" : "Read via LXMF",
-                       "arrow.triangle.2.circlepath", .outline, 36) {
-                    m.readTelemetry()
-                }
-                .disabled(!m.canPollTelemetry || seconds > 0)
-                .help(seconds > 0 ? "Allow a minute between requests." : "Request a signed reading from this node.")
-            }
+            ReadTelemetryAction(route: routeOnly)
         }
     }
 
@@ -150,10 +145,18 @@ struct TelemetryPanel: View {
             if m.reading {
                 ProgressView().controlSize(.small)
                 Text(m.statusText.isEmpty ? "Reading settings…" : m.statusText).foregroundStyle(Color.pale)
+            } else if tab == .neighbours && m.neighbourRequest == nil && needsSetup {
+                Label("Enable telemetry and allow this Mac in Setup.", systemImage: "lock").foregroundStyle(Color.amber)
+            } else if routeOnly && m.neighbourRequest == nil {
+                Label("Refresh the route with one telemetry request. Radio observations stay unchanged.",
+                      systemImage: "arrow.left.arrow.right").foregroundStyle(Color.pale)
             } else if tab == .neighbours {
-                if m.neighbourRequest != nil {
+                if m.neighbourRequest != nil || m.telemetryRequest != nil {
                     Label("The node needs a minute between requests for telemetry or neighbours.",
                           systemImage: "clock").foregroundStyle(Color.pale)
+                } else if m.neighbourBlock != nil {
+                    Label("Radio observations are unavailable. You can still refresh the route.",
+                          systemImage: "info.circle").foregroundStyle(Color.pale)
                 } else {
                     Label(full ? "Full checks all neighbours. This can take 10 minutes or more."
                                : "Quick checks the most recent neighbours. The two requests are a minute apart.",
@@ -216,7 +219,7 @@ struct TelemetryPanel: View {
             Note("Access is disabled for this Mac. Showing saved readings.", "lock", .amber)
         }
         if tab == .neighbours {
-            NeighbourPanel()
+            NeighbourPanel(presentation: $neighbours)
         } else if tab == .setup {
             TelemetrySetup().disabled(m.neighbourRequest != nil)
         } else if tab == .history {
@@ -242,6 +245,28 @@ struct TelemetryPanel: View {
             TelemetryNetwork(samples: samples, showHistory: showCounter)
         } else {
             TelemetryTraffic(samples: samples, airtimeLimit: airtimeLimit, showHistory: showCounter)
+        }
+    }
+}
+
+/// Share the telemetry cooldown, authorization checks and progress across both refresh entry points.
+struct ReadTelemetryAction: View {
+    let route: Bool
+    var compact = false
+    @EnvironmentObject private var m: Manager
+
+    var body: some View {
+        TimelineView(.periodic(from: .now, by: 1)) { tick in
+            let seconds = TelemetrySchedule.cooldown(for: m.node, now: tick.date)
+            let title = route ? "Refresh route" : "Read via LXMF"
+            let countdown = route ? "Refresh route (\(seconds) s)" : "Read in \(seconds) s"
+            Action(seconds > 0 ? countdown : title,
+                   route ? "arrow.clockwise" : "arrow.triangle.2.circlepath", .outline, compact ? 30 : 36) {
+                m.readTelemetry()
+            }
+            .disabled(!m.canPollTelemetry || seconds > 0)
+            .help(seconds > 0 ? "Allow a minute between requests." : "Request a signed reading from this node.")
+            .accessibilityLabel(seconds > 0 ? "\(title) available in \(seconds) seconds" : title)
         }
     }
 }
