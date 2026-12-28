@@ -275,52 +275,81 @@ struct TelemetryWaiting: View {
     }
 }
 
-/// Keep existing requester controls and the announce interval available alongside guided setup.
+/// Keep board settings and every requester visible alongside guided authorization.
 private struct TelemetrySetup: View {
-    @EnvironmentObject var m: Manager
-    @State private var expanded = false
+    @EnvironmentObject private var m: Manager
+    @Environment(\.managerSize) private var size
 
-    private var slot: String? {
-        TelemetrySchedule.requesters.first { m.value($0).lowercased() == m.profile.identity.lowercased() }
+    private var listed: Bool {
+        validHash(m.profile.identity)
+            && TelemetrySchedule.requesters.contains { m.value($0).lowercased() == m.profile.identity.lowercased() }
     }
-    private var available: Bool { slot != nil || TelemetrySchedule.requesters.contains { m.value($0).isEmpty } }
-    private var ready: Bool { slot != nil && m.value("telemetry") == "Enabled" }
+
+    private var intervalDescription: String {
+        guard m.received.contains("interval"), !m.unsupported.contains("interval"),
+              let hours = Int(m.value("interval")), (0...24).contains(hours) else {
+            return "The announce interval controls how often the node shares its LXMF address."
+        }
+        let interval = hours == 0 ? "2 hours by default" : hours == 1 ? "hour" : "\(hours) hours"
+        return "The node announces its LXMF address every \(interval)."
+    }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            VStack(alignment: .leading, spacing: 13) {
-                Label("Telemetry access", systemImage: "antenna.radiowaves.left.and.right")
-                    .font(.system(size: 20, weight: .semibold))
-                Text("Use this Mac’s LXMF address to request readings from \(m.node.name).")
-                    .foregroundStyle(Color.pale).fixedSize(horizontal: false, vertical: true)
-                AddressRow(address: m.profile.identity)
-                Line()
-                if !m.telemetrySetupKnown {
-                    Note("Read the node settings to check all four requester slots. If the board is already configured, you can request a reading directly.", "info.circle")
-                    if !m.reading {
-                        Action("Read node settings", "arrow.clockwise", .outline, 36) { m.read() }
-                            .disabled(!m.canNavigate)
+        let inset: CGFloat = size.short ? 12 : 16
+        VStack(alignment: .leading, spacing: size.short ? 10 : 14) {
+            VStack(alignment: .leading, spacing: 9) {
+                Label("Telemetry settings", systemImage: "antenna.radiowaves.left.and.right")
+                    .font(.system(size: 20, weight: .semibold)).accessibilityAddTraits(.isHeader)
+                HStack(alignment: .top, spacing: 16) {
+                    ForEach(fields.filter { $0.id == "telemetry" || $0.id == "interval" }) { field in
+                        EditorField(field: field)
                     }
-                } else if ready, let slot {
-                    let pending = m.telemetrySetupFields.contains { m.changes[$0] != nil }
-                    Note("Requester \(slot.suffix(1)) · \(pending ? "Review changes to allow this Mac." : "This Mac can request telemetry.")",
-                         pending ? "clock" : "checkmark.circle", pending ? .amber : .ok)
-                } else if available {
-                    Note("Manager will enable telemetry and use an available requester slot. Other addresses stay unchanged.")
-                    Action("Allow this Mac", "plus.circle", .outline, 38) { m.stageTelemetrySetup() }
-                        .disabled(m.reading || m.telemetryRequest != nil)
-                } else {
-                    Note("All four requester slots are in use. Review the addresses below before replacing one.", "exclamationmark.triangle", .amber)
                 }
-            }.telemetryInset()
-            NeighbourSetting()
-            Note("Auto-read saves readings on this Mac while Manager is open and idle. It pauses during settings changes and firmware updates. The announce interval controls how often the node advertises its address.", "timer")
-            DisclosureGroup("Node settings and requester addresses", isExpanded: $expanded) {
-                ForEach(blocks.filter { $0.area == .telemetry }, id: \.title) { block in
-                    BlockView(block: block.withoutNeighbourSwitch)
-                        .disabled(m.telemetryRequest != nil).padding(.top, 10)
+                Note(intervalDescription, "timer")
+                Line()
+                NeighbourSetting()
+            }.telemetryInset(inset)
+
+            VStack(alignment: .leading, spacing: 10) {
+                Label("Telemetry access", systemImage: "person.2")
+                    .font(.system(size: 20, weight: .semibold)).accessibilityAddTraits(.isHeader)
+                accessStatus
+                let column = GridItem(.flexible(), spacing: 16, alignment: .topLeading)
+                LazyVGrid(columns: Array(repeating: column, count: size.width >= 1100 ? 2 : 1), spacing: 12) {
+                    ForEach(fields.filter(\.address)) { field in EditorField(field: field) }
                 }
-            }.font(.headline)
+                Note("Only these LXMF addresses can request telemetry.")
+            }.telemetryInset(inset)
+        }
+        .disabled(m.telemetryRequest != nil || m.neighbourRequest != nil)
+    }
+
+    @ViewBuilder private var accessStatus: some View {
+        if !m.telemetrySetupKnown {
+            Note("Read the node settings to check all four requester slots. If the board is already configured, you can request a reading directly.")
+            if !m.reading {
+                Action("Read node settings", "arrow.clockwise", .outline, 36) { m.read(resume: true) }
+                    .disabled(m.connecting)
+            }
+        } else if listed && m.value("telemetry") == "Enabled" {
+            if m.node.allowsTelemetry(from: m.profile.identity) {
+                Note("This Mac can request telemetry from \(m.node.name).", "checkmark.circle", .ok)
+            } else {
+                Note("Review changes to allow this Mac to request telemetry.", "clock", .amber)
+            }
+        } else {
+            if m.node.allowsTelemetry(from: m.profile.identity) && !listed {
+                Note("These changes will remove this Mac’s telemetry access.", "exclamationmark.triangle", .amber)
+            }
+            AddressRow(address: m.profile.identity)
+            if listed || TelemetrySchedule.requesters.contains(where: { m.value($0).isEmpty }) {
+                Note(listed ? "Manager will enable telemetry for this Mac."
+                    : "Manager will enable telemetry and use a free slot for this Mac.")
+                Action("Allow this Mac", "plus.circle", .outline, 38) { m.stageTelemetrySetup() }
+                    .disabled(m.reading || m.connecting)
+            } else {
+                Note("All four requester slots are in use. Review the addresses below before replacing one.", "exclamationmark.triangle", .amber)
+            }
         }
     }
 }

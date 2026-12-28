@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+### Telemetry setup
+
+Open **Telemetry (LXMF) → Setup** to edit the announce interval and all four requester addresses. **This Mac** identifies the LXMF address Manager uses on this Mac.
+
+### Confirm telemetry access removal
+
+When an edit removes this Mac’s last requester entry, review the full LXMF address and confirm the loss of telemetry and radio neighbour access before sending. Moving the address to another slot needs no extra confirmation.
+
+### Radio paths in Topology
+
+Each incoming announce shows its reported hop count and the last relay before the receiver. Dotted lines distinguish earlier hops. Long paths group unknown relays into a single label. Signal readings describe only the last radio hop.
+
 ## 1.0.1 - 2026-12-27
 
 ### Automatic radio neighbour names

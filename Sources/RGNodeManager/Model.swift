@@ -642,9 +642,14 @@ enum ReadPhase { case idle, fetching, waiting, paused, partial, ready }
         save()
     }
 
+    /// Recheck the reviewed requester list at the point of transmission, including for keyboard actions.
+    func canSubmitReview(confirmedRemoval: TelemetryRemoval?) -> Bool {
+        panel == .review && readyToSend && confirmedRemoval == telemetryRemoval
+    }
+
     /// Start exactly one bounded transaction. Completion requires an authenticated confirmation.
-    func send() {
-        guard let identity, readyToSend, panel == .review else { return }
+    func send(confirmedRemoval: TelemetryRemoval? = nil) {
+        guard let identity, canSubmitReview(confirmedRemoval: confirmedRemoval) else { return }
         progressStep = 0
         issue = ""
         statusText = "Checking node status…"

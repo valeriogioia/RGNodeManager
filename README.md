@@ -97,6 +97,10 @@ The first connection can take several minutes. The app requests the visible sect
 
 Open **Telemetry (LXMF) → Setup**. To authorize this Mac, choose **Allow this Mac**. Manager prepares the settings for the first available requester slot. Check **Review changes** before sending. The node will restart if you apply these settings. If you prefer to set it up on the board, enable **Telemetry** and enter Manager’s LXMF address in a free **Requester** slot. Updater permission is separate. See [RGNode’s telemetry guide](https://github.com/lucamartinetti/RGNode/blob/b124399249d67c9715b2e389f22caac7bb2e7f6f/TELEMETRY.md#setting-it-up).
 
+[Setup](docs/screenshots/NeighbourSetup.png) shows all four requester slots. **This Mac** marks the address used by Manager. Set **Announce interval (hours)** to 1–24 or use 0 for the firmware default. This controls how often the node announces its address. **Auto-read** controls how often this Mac requests a reading.
+
+If you remove or replace this Mac’s last requester entry, [Review changes](docs/screenshots/TelemetryRemoval.png) shows the address and asks you to confirm before sending. You will lose access to telemetry and radio neighbour readings from that node. Choose **Keep editing** to go back without sending. Moving the address to another slot keeps access. After a [partial read](docs/screenshots/TelemetryPartialSetup.png), read the remaining settings to check all four slots.
+
 Choose **Read via LXMF** for one reading. The node can take up to two minutes to reply once the request is sent. Each reading belongs to the selected node. The [RGNode 2.0.10 telemetry fields](https://github.com/lucamartinetti/RGNode/blob/b124399249d67c9715b2e389f22caac7bb2e7f6f/TELEMETRY.md#the-values) add detail to three tabs.
 
 - **Overview** shows battery, connections, node status and the route the reply took. A direct neighbour appears as **Direct**. During a firmware transfer, the latest reply can also show the blocks stored and the pieces received for the current block.
@@ -117,7 +121,7 @@ Some firmware versions omit fields. A node may also alternate radio and network 
 
 With [RGNode 2.0.11 or later](https://github.com/lucamartinetti/RGNode/blob/v2.0.11/RADIO_NEIGHBOURS.md), open **Telemetry (LXMF) → Setup** and switch on **Radio neighbours**. Telemetry must be enabled and this Mac must be a listed requester to read the tables. Updater permission is needed to change settings remotely. Choose **Review changes** and check the requester slots before sending. A restart clears the in-memory observations. It can take hours to hear new announces.
 
-Under **Neighbours**, select **Quick** for the first page of each table or **Full** for all pages. Choose **Refresh neighbours**. All pages share the node’s one-reply-per-minute limit with ordinary telemetry. The app shows each page as it arrives. You can stop, browse the previous snapshot, or return to other sections. Neighbours are never polled automatically. A timeout alone cannot tell you whether the feature is enabled.
+Under **Neighbours**, **Quick** reads one page of direct neighbours and one page of relayed observations. **Full** continues only if the node has more pages. If both lists fit on one page each, the two modes return the same results. Choose **Refresh neighbours**. All pages share the node’s one-reply-per-minute limit with ordinary telemetry. The app shows each page as it arrives. You can stop, browse the previous snapshot, or return to other sections. Neighbours are never polled automatically. A timeout alone cannot tell you whether the feature is enabled.
 
 | [List and relay groups](docs/screenshots/Neighbours.png) | [Topology](docs/screenshots/NeighbourTopology.png) |
 | --- | --- |
@@ -127,7 +131,7 @@ Select an observation to [inspect signal history and copy identities](docs/scree
 
 **[Where do the names come from?](docs/screenshots/NeighbourNames.png)** Manager uses your friendly name first, then the board name from an authenticated settings read. While **Neighbours** is active and connected, Manager also checks received LXMF announces for each identity, relay and device. For missing names it automatically requests a path to the LXMF delivery address. These requests generate network traffic and may travel over radio. Switch tabs to stop new lookups. A node may publish no name, and several nodes may use the same name. Always check the full hash.
 
-**Topology** shows incoming announces only. A relay’s signal describes the last link to your board. Neither the earlier links nor a return path are established. Use **+** and **−** to zoom, scroll to pan and **Fit** to return to the overview.
+**Topology** shows incoming announces. Follow the arrows from each source through its last relay to your board. A two-hop announce has just one relay. For [longer paths](docs/screenshots/NeighbourNamesTopology.png), a dashed box groups any unknown relays inferred from the hop count. The signal describes only the last radio link. The board cannot verify the earlier path or guarantee a return route. Use **+** and **−** to zoom, scroll to pan and **Fit** to return to the overview.
 
 [Setup](docs/screenshots/NeighbourSetup.png) · [Partial refresh and countdown](docs/screenshots/NeighbourProgress.png)
 

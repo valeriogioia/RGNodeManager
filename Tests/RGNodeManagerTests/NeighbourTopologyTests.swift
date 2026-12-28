@@ -4,10 +4,10 @@ import Testing
 @testable import RGNodeManager
 
 /// Use only deterministic synthetic identities. Repeated origins can name different relays.
-private func graphEntry(_ index: Int, relay: Int? = nil, medium: String = "LoRa") -> NeighbourEntry {
+private func graphEntry(_ index: Int, relay: Int? = nil, medium: String = "LoRa", hops: Int = 4) -> NeighbourEntry {
     NeighbourEntry(identity: String(format: "%032x", index + 1), medium: medium,
                    relay: relay.map { String(format: "%032x", $0 + 1) }, device: nil,
-                   hops: relay == nil ? 1 : 4, rssi: [-96, -95, -97, -94], snr: [nil, nil, nil, nil],
+                   hops: relay == nil ? 1 : hops, rssi: [-96, -95, -97, -94], snr: [nil, nil, nil, nil],
                    samples: 1, first: 600, last: 600)
 }
 
@@ -22,7 +22,7 @@ private func graphEntry(_ index: Int, relay: Int? = nil, medium: String = "LoRa"
     let direct = [source, bluetooth]
     let relayed = [throughOne, sameRelay, otherMedium, otherRelay]
     let graph = NeighbourDiagram(direct: direct, relayed: relayed)
-    let groups = graph.left + graph.right
+    let groups = graph.groups
     #expect(groups.count == 5)
     #expect(groups.contains([throughOne, sameRelay]))
     #expect(groups.contains([otherMedium]))
@@ -30,8 +30,7 @@ private func graphEntry(_ index: Int, relay: Int? = nil, medium: String = "LoRa"
     #expect(groups.contains([source]))
     #expect(groups.contains([bluetooth]))
     let reordered = NeighbourDiagram(direct: Array(direct.reversed()), relayed: Array(relayed.reversed()))
-    #expect(graph.left == reordered.left)
-    #expect(graph.right == reordered.right)
+    #expect(graph.groups == reordered.groups)
 }
 
 /// The receiver and all observation cards must remain visible and disjoint, even with 32 origins on one relay.
@@ -45,11 +44,13 @@ private func graphEntry(_ index: Int, relay: Int? = nil, medium: String = "LoRa"
                 let (hub, branches) = graph.layout(width: width, scale: scale)
                 let bounds = CGRect(x: 0, y: 0, width: width, height: graph.height * scale)
                 #expect(bounds.contains(hub))
-                #expect(hub.midX == bounds.midX)
+                #expect(hub.maxX == bounds.maxX - 1)
                 #expect(abs(hub.midY - bounds.midY) < 0.001)
                 #expect(branches.count == 16 + relayCount)
-                #expect(branches.flatMap(\.entries).count == 48)
-                let frames = branches.map(\.frame)
+                #expect(branches.flatMap(\.origins).count == 48)
+                let origins = branches.flatMap(\.origins)
+                let frames = origins.map(\.frame) + origins.compactMap(\.unknownFrame) + branches.compactMap(\.relayFrame)
+                #expect(branches.compactMap(\.relayFrame).count == relayCount)
                 #expect(frames.allSatisfy { bounds.contains($0) && !hub.intersects($0) })
                 let overlap = frames.enumerated().contains { index, frame in
                     frames.dropFirst(index + 1).contains { $0.intersects(frame) }
@@ -68,6 +69,26 @@ private func graphEntry(_ index: Int, relay: Int? = nil, medium: String = "LoRa"
     let entry = graphEntry(2, relay: 9)
     let partial = NeighbourDiagram(direct: [], relayed: [entry]).layout(width: 544, scale: 1)
     #expect(partial.branches.count == 1)
-    #expect(partial.branches.first?.entries == [entry])
+    #expect(partial.branches.first?.origins.map(\.entry) == [entry])
     #expect(partial.receiver == empty.receiver)
+}
+
+/// A long route still takes one row. The count excludes the named relay and the last radio link.
+@Test func topologyBoundsUnknownHops() throws {
+    let rows = [2, 3, 6, 255].map { graphEntry($0, relay: 99, hops: $0) }
+    let graph = NeighbourDiagram(direct: [], relayed: rows)
+    let layout = graph.layout(width: 732, scale: 1)
+    let branch = try #require(layout.branches.first)
+    let relay = try #require(branch.relayFrame)
+    #expect(layout.branches.count == 1 && branch.start.x == relay.maxX)
+    #expect(branch.end.x < layout.receiver.minX && branch.end.x > branch.start.x)
+    #expect(branch.origins.map(\.unknownCount) == [253, 4, 1, 0])
+    #expect(branch.origins.compactMap(\.unknownFrame).count == 3)
+    for origin in branch.origins {
+        let target = try #require(origin.target)
+        #expect(target.x < relay.minX && target.x > origin.frame.maxX)
+        #expect((origin.unknownFrame == nil) == (origin.entry.hops == 2))
+    }
+    let direct = NeighbourDiagram(direct: [graphEntry(0)], relayed: []).layout(width: 544, scale: 1)
+    #expect(direct.branches[0].relayFrame == nil && direct.branches[0].origins[0].unknownFrame == nil)
 }
