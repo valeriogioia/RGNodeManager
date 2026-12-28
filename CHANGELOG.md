@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 1.2.1 - 2026-12-28
+
 ### Direct neighbours that also relay announcements
 
 **Combined** and **Radio observations** now show one card when a direct neighbour also forwards announcements. Select it to inspect the neighbour’s own signal. LoRa and Bluetooth readings stay separate. **List** keeps the original observations.
