@@ -22,9 +22,12 @@ struct NeighbourDiagram {
 
     let groups: [[NeighbourEntry]]
     let height: CGFloat
+    let compact: Bool
+    private var rowHeight: CGFloat { compact ? 40 : 68 }
 
     /// Share a last hop only when both the relay identity and the medium match.
-    init(direct: [NeighbourEntry], relayed: [NeighbourEntry]) {
+    init(direct: [NeighbourEntry], relayed: [NeighbourEntry], compact: Bool = false) {
+        self.compact = compact
         let relays = Dictionary(grouping: relayed) { ($0.relay ?? "") + $0.medium }
         let grouped = relays.values.map { entries in
             entries.sorted { $0.hops == $1.hops ? $0.id < $1.id : $0.hops > $1.hops }
@@ -32,12 +35,13 @@ struct NeighbourDiagram {
         groups = (direct.map { [$0] } + grouped).sorted {
             $0.count == $1.count ? $0[0].id < $1[0].id : $0.count > $1.count
         }
-        height = max(212, groups.reduce(CGFloat.zero) { $0 + Self.span($1) })
+        height = max(compact ? 126 : 212, groups.reduce(CGFloat.zero) { $0 + Self.span($1, compact: compact) })
     }
 
     /// Leave room for the relay label even if a single origin is visible.
-    private static func span(_ entries: [NeighbourEntry]) -> CGFloat {
-        entries[0].relay == nil ? 82 : max(104, CGFloat(entries.count) * 68 + 12)
+    private static func span(_ entries: [NeighbourEntry], compact: Bool) -> CGFloat {
+        if compact { return entries[0].relay == nil ? 64 : max(96, CGFloat(entries.count) * 40 + 8) }
+        return entries[0].relay == nil ? 82 : max(104, CGFloat(entries.count) * 68 + 12)
     }
 
     /// Fit four columns without allocating one placeholder for every reported hop.
@@ -51,11 +55,11 @@ struct NeighbourDiagram {
         let relayX = min(width * 0.60, hub.minX - width * 0.12 - relayWidth)
         let gap = relayX - cardWidth - 1
         let unknownWidth = min(164, gap * 0.68)
-        let total = groups.reduce(CGFloat.zero) { $0 + Self.span($1) }
+        let total = groups.reduce(CGFloat.zero) { $0 + Self.span($1, compact: compact) }
         var y = (height - total) * scale / 2
         var branches: [Branch] = []
         for (index, entries) in groups.enumerated() {
-            let span = Self.span(entries) * scale
+            let span = Self.span(entries, compact: compact) * scale
             let middle = y + span / 2
             let relayHeight = max(90 * scale, CGFloat(entries.count + 1) * 7)
             let relay = entries[0].relay.map { _ in
@@ -63,12 +67,12 @@ struct NeighbourDiagram {
             }
             let origins = entries.enumerated().map { row, entry in
                 let offset = CGFloat(row) - CGFloat(entries.count - 1) / 2
-                let center = middle + offset * 68 * scale
-                let cardHeight = (relay == nil ? 72 : 54) * scale
+                let center = middle + offset * rowHeight * scale
+                let cardHeight = (compact ? (relay == nil ? 56 : 32) : (relay == nil ? 72 : 54)) * scale
                 let card = CGRect(x: 1, y: center - cardHeight / 2, width: cardWidth, height: cardHeight)
                 let unknown = entry.hops > 2
-                    ? CGRect(x: card.maxX + (gap - unknownWidth) * 0.32, y: center - 20 * scale,
-                             width: unknownWidth, height: 40 * scale) : nil
+                    ? CGRect(x: card.maxX + (gap - unknownWidth) * 0.32, y: center - (compact ? 16 : 20) * scale,
+                             width: unknownWidth, height: (compact ? 32 : 40) * scale) : nil
                 let target = relay.map {
                     CGPoint(x: $0.minX - 2, y: $0.minY + $0.height * CGFloat(row + 1) / CGFloat(entries.count + 1))
                 }
@@ -90,16 +94,19 @@ struct NeighbourTopology: View {
     let relayed: [NeighbourEntry]
     let names: [String: String]
     @Binding var selection: NeighbourEntry?
+    var compact = false
     @Environment(\.managerSize) private var size
     @State private var zoom: CGFloat = 1
 
     var body: some View {
-        let graph = NeighbourDiagram(direct: direct, relayed: relayed)
-        let fit = min(1, max(0.55, (size.short ? 318 : size.roomy ? 468 : 390) / graph.height))
+        let graph = NeighbourDiagram(direct: direct, relayed: relayed, compact: compact)
+        let available: CGFloat = compact ? (size.short ? 154 : size.roomy ? 290 : 174)
+            : (size.short ? 318 : size.roomy ? 468 : 390)
+        let fit = min(1, max(0.55, available / graph.height))
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 9) {
-                legend("LoRa")
-                legend("Bluetooth")
+                if graph.groups.contains(where: { $0.first?.medium == "LoRa" }) { legend("LoRa") }
+                if graph.groups.contains(where: { $0.first?.medium == "Bluetooth" }) { legend("Bluetooth") }
                 if !relayed.isEmpty { legend("Earlier hops") }
                 Spacer(minLength: 4)
                 IconTap(symbol: "minus.magnifyingglass", hint: "Zoom out") {
@@ -122,15 +129,16 @@ struct NeighbourTopology: View {
                     }.defaultScrollAnchor(.center)
                 }
             }.frame(height: graph.height * fit)
-            Text(relayed.isEmpty ? "Arrows show incoming announces from direct neighbours."
-                 : "Signal readings cover only the last hop to the receiver. Dotted lines show earlier hops inferred from the reported count.")
+            Text(compact ? "Radio observations show received announcements. Messages can take a different path."
+                 : relayed.isEmpty ? "Arrows show incoming announces from direct neighbours."
+                 : "Only one-hop announcements count as direct. A relay can forward other identities without announcing itself. Signal readings cover the last hop. Dotted lines show earlier hops inferred from the count.")
                 .foregroundStyle(Color.pale).fixedSize(horizontal: false, vertical: true)
             if zoom > 1 {
                 Text("Scroll to pan. Choose Fit to see the whole graph.").foregroundStyle(Color.ice)
             }
         }
         .font(.system(size: 14))
-        .telemetryInset(size.short ? 12 : 16)
+        .telemetryInset(compact || size.short ? 12 : 16)
         .onChange(of: fit) { zoom = min(zoom, 2 / fit) }
         .onChange(of: direct.map(\.id).sorted() + relayed.map(\.id).sorted()) { zoom = 1 }
     }
@@ -316,17 +324,17 @@ struct NeighbourTopology: View {
                                       design: name == nil ? .monospaced : .default)).truncationMode(.middle)
                     Spacer(minLength: 0)
                     Text(hops).foregroundStyle(Color.pale).layoutPriority(1)
-                    if scale < 0.75 {
+                    if !compact && scale < 0.75 {
                         Text(strength).foregroundStyle(tint(entry.medium)).layoutPriority(1)
                     }
                 }
-                if scale >= 0.75 {
+                if !compact && scale >= 0.75 {
                     Text((entry.relay == nil ? "" : "Last hop ") + strength + noise)
                         .foregroundStyle(tint(entry.medium)).minimumScaleFactor(0.85)
                 }
             }
             .monospacedDigit().font(.system(size: 12)).lineLimit(1)
-            .padding(.horizontal, 8).frame(height: (entry.relay == nil ? 46 : 54) * scale)
+            .padding(.horizontal, 8).frame(height: (compact ? (entry.relay == nil ? 30 : 32) : (entry.relay == nil ? 46 : 54)) * scale)
             .background(selected ? Color.coral.opacity(0.18) : Color.clear, in: RoundedRectangle(cornerRadius: 6))
             .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(selected ? Color.coral : .clear))
             .contentShape(Rectangle())

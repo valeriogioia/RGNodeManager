@@ -61,13 +61,13 @@ struct TelemetryRoute: View {
             heading("Reply route", icon: "point.3.connected.trianglepath.dotted")
             Line()
             HStack(spacing: size.roomy ? 20 : 10) {
-                field("Interface", sample.replyInterface?.name ?? "—", icon: sample.replyInterface?.icon)
+                RouteField("Interface", sample.replyInterface?.name ?? "—", icon: sample.replyInterface?.icon)
                 RailLine()
-                field("Hops", sample.metricText("50"))
+                RouteField("Hops", sample.metricText("50"))
                 RailLine()
-                field("Next hop", sample.replyNextHopText, monospace: true)
+                RouteField("Next hop", sample.replyNextHopText, monospace: true)
                 RailLine()
-                field("Announce age", sample.metricText("53", unit: sample.values["53"] == 65535 ? "+ min" : " min"))
+                RouteField("Announce age", sample.metricText("53", unit: sample.values["53"] == 65535 ? "+ min" : " min"))
             }.fixedSize(horizontal: false, vertical: true).padding(.vertical, 4)
             if sample.values["54"] != nil || sample.values["55"] != nil {
                 Line()
@@ -117,22 +117,6 @@ struct TelemetryRoute: View {
         }.font(.system(size: 19, weight: .semibold)).lineLimit(1).minimumScaleFactor(0.8)
     }
 
-    /// Keep a full eight-digit prefix readable alongside the other route fields at narrow widths.
-    private func field(_ title: String, _ value: String, icon: String? = nil, monospace: Bool = false) -> some View {
-        VStack(alignment: .leading, spacing: 7) {
-            Text(title).font(.system(size: 15)).foregroundStyle(Color.pale)
-            HStack(spacing: 6) {
-                if let icon {
-                    Image(systemName: icon).foregroundStyle(Color.ice).accessibilityHidden(true)
-                }
-                Text(value).monospaced(monospace).monospacedDigit()
-            }.font(.system(size: size.roomy ? 27 : 23, weight: .semibold))
-        }.frame(maxWidth: .infinity, alignment: .leading).lineLimit(1).minimumScaleFactor(0.7)
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel(title)
-            .accessibilityValue(value == "—" ? "Not reported" : value)
-    }
-
     /// Link a reported counter to its own history without making the whole card interactive.
     @ViewBuilder private func counter(_ history: TelemetryCounter) -> some View {
         if let count = history.value(in: sample) {
@@ -145,5 +129,37 @@ struct TelemetryRoute: View {
                 }
             }
         }
+    }
+}
+
+/// Use the same missing-value and monospaced treatment in Overview and Topology.
+struct RouteField: View {
+    private let title: String
+    private let value: String
+    private let icon: String?
+    private let monospace: Bool
+    @Environment(\.managerSize) private var size
+
+    /// Keep a full eight-digit prefix readable alongside the other route fields at narrow widths.
+    init(_ title: String, _ value: String, icon: String? = nil, monospace: Bool = false) {
+        self.title = title
+        self.value = value
+        self.icon = icon
+        self.monospace = monospace
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 7) {
+            Text(title).font(.system(size: 15)).foregroundStyle(Color.pale)
+            HStack(spacing: 6) {
+                if let icon {
+                    Image(systemName: icon).foregroundStyle(Color.ice).accessibilityHidden(true)
+                }
+                Text(value).monospaced(monospace).monospacedDigit()
+            }.font(.system(size: size.roomy ? 27 : 23, weight: .semibold))
+        }.frame(maxWidth: .infinity, alignment: .leading).lineLimit(1).minimumScaleFactor(0.7)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(title)
+            .accessibilityValue(value == "—" ? "Not reported" : value)
     }
 }

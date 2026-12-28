@@ -34,11 +34,11 @@ private func graphEntry(_ index: Int, relay: Int? = nil, medium: String = "LoRa"
 }
 
 /// The receiver and all observation cards must remain visible and disjoint, even with 32 origins on one relay.
-@Test func topologyFramesStaySeparated() {
+@Test(arguments: [false, true]) func topologyFramesStaySeparated(compact: Bool) {
     let direct = (0..<16).map { graphEntry($0) }
     for relayCount in [1, 2, 3, 5, 16, 32] {
         let relayed = (0..<32).map { graphEntry($0 + 16, relay: 60 + $0 % relayCount) }
-        let graph = NeighbourDiagram(direct: direct, relayed: relayed)
+        let graph = NeighbourDiagram(direct: direct, relayed: relayed, compact: compact)
         for width in [CGFloat(544), 732, 876] {
             for scale in [CGFloat(0.4), 0.75, 1] {
                 let (hub, branches) = graph.layout(width: width, scale: scale)

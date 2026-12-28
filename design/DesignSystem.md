@@ -74,6 +74,14 @@ The [battery chart](../docs/screenshots/Telemetry.png) shows an instantaneous re
 - [Counter history](../docs/screenshots/TelemetryHistory.png) keeps each received value in its original time position. Split the line at a reset or a missing measurement. Keep the last successful sample visible after a [timeout](examples/TelemetryPartial.png).
 - Keep menu choices, timestamps and counts legible at the minimum window width. Use text labels and accessible values for marks, units and missing states.
 
+### Topology in Neighbours
+
+A Mac can reach a board over TCP in one hop while that board hears the same identity through a radio relay. Use two diagrams so a forwarded announcement never looks like a detour in the current request.
+
+- **[Combined](../docs/screenshots/NeighbourTopology.png)** is the initial view. Stack compact versions of both diagrams, each with its own time and refresh action. Keep the route usable when [radio collection is off](../docs/screenshots/TopologyRadioOff.png). Mark [partial radio data](../docs/screenshots/TopologyPartial.png) independently. Switching to List preserves the selected mode.
+- **[Active route](../docs/screenshots/TopologyActive.png)** uses [ManagerRouteDiagram](../Sources/RGNodeManager/ManagerRouteDiagram.swift). Point the request toward the board and the reply toward this Mac. Label each direction and its hop count. Dash a path when it spans multiple hops or has an unknown length. [Omit a missing direction](../docs/screenshots/TopologyReplyOnly.png). After a [failed request](../docs/screenshots/TopologyIndirect.png), show the previous successful exchange and its timestamp with a warning. Reuse [RouteField](../Sources/RGNodeManager/TelemetryRoute.swift) for the interface, hop count, next hop and time.
+- **[Radio observations](../docs/screenshots/NeighbourNamesTopology.png)** uses [NeighbourTopology](../Sources/RGNodeManager/NeighbourTopology.swift). Group origins by last relay and medium. Keep inferred earlier relays anonymous. Only a one-hop announcement belongs in the direct count. In compact mode show the signal in the inspector and accessible label. Keep the filter, zoom and selection controls in both sizes.
+
 ## Visual roles
 
 Use the [named SwiftUI colors](../Sources/RGNodeManager/Kit.swift) in app code. The values below support comparison with design files. The app uses one dark appearance.
@@ -112,6 +120,7 @@ Read `@Environment(\.managerSize)` in the main content area. Short means height 
 | [Add node](../docs/screenshots/Add.png) | [NodeDetailsFields](../Sources/RGNodeManager/NodeDetails.swift) | Ask for **Telemetry Address (LXMF)** only. Never ask for Node Hash. **Friendly name** is local and optional. |
 | [Node settings](../docs/screenshots/LoRa.png) | [SettingsView](../Sources/RGNodeManager/Editor.swift) | Separate the name on the board from its local label. Preserve the 268-byte limit, status, draft and destination. |
 | [Review](../docs/screenshots/Review.png) | [PanelView](../Sources/RGNodeManager/Editor.swift) | Compare before and after, explain the restart, offer **Keep editing** and protect active operations. |
+| [Topology](../docs/screenshots/NeighbourTopology.png) | [NeighbourPanel](../Sources/RGNodeManager/NeighbourPanel.swift) | Default to Combined. Show independent timestamps for the last telemetry exchange and the radio tables. |
 | [Telemetry](../docs/screenshots/Telemetry.png) | [TelemetryPanel](../Sources/RGNodeManager/TelemetryPanel.swift) | Keep the previous successful reading while waiting. Missing measurements leave gaps. Export the selected node’s history. |
 | [Board firmware](../docs/screenshots/Firmware.png) | [FirmwarePanel](../Sources/RGNodeManager/FirmwarePanel.swift) | Show the hop count and first interface. Warn about indirect routes and explain the packet interval for radio relays. Keep confirmation, stop and quit protections. See [radio progress](examples/FirmwareRadio.png) and [route recovery](examples/FirmwareRouteUnavailable.png). |
 | [Settings → General](kit/AppSettings.png) | [AppSettings](../Sources/RGNodeManager/AppSettings.swift) | The gear and ⌘, open Settings. Keep the app version, update checks, last check time and release notes together. Ask before downloading. If a check fails, [explain the error](examples/UpdateUnavailable.png) and offer [Try again](examples/RetryUpdate.png) in the banner. |

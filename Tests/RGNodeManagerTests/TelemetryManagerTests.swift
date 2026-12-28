@@ -121,7 +121,7 @@ import Testing
     m.readTelemetry { target, update in
         #expect(target == address)
         update(EngineReply(id: "", event: "progress", step: 1))
-        let reply = #"{"id":"test","event":"done","telemetry":{"3":3975,"11":-17,"49":4294967295},"duration":0.55,"batteryPercent":77}"#
+        let reply = #"{"id":"test","event":"done","telemetry":{"3":3975,"11":-17,"49":4294967295},"route":{"hops":2,"connection":"tcp"},"duration":0.55,"batteryPercent":77}"#
         return try JSONDecoder().decode(EngineReply.self, from: Data(reply.utf8))
     }
     await m.telemetryTask?.value
@@ -129,6 +129,7 @@ import Testing
     #expect(m.telemetryLog.samples.first?.values["11"] == -17)
     #expect(m.telemetryLog.samples.first?.batteryPercent == 77)
     #expect(m.telemetryLog.samples.first?.duration == 0.55)
+    #expect(m.telemetryLog.samples.first?.requestRoute == ReticulumRoute(hops: 2, connection: .tcp))
     #expect(m.node.telemetryLastRequest != nil)
     m.readTelemetry { _, _ in
         Issue.record("Cooldown allowed a second request")
@@ -140,6 +141,7 @@ import Testing
     await m.telemetryTask?.value
     #expect(m.telemetryLog.samples.count == 2)
     #expect(m.telemetryLog.samples.last?.failure == "Timed out")
+    #expect(m.telemetryLog.samples.last?.requestRoute == nil)
     #expect(m.telemetryLog.samples.last?.values == [:])
     let file = dir.appendingPathComponent("profile.json")
     let store = TelemetryStore(profile: file)

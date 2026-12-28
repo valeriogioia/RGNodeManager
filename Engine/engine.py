@@ -318,6 +318,14 @@ class Session:
             self.pending_telemetry = pending
             self.last_telemetry[self.node.hash] = pending.started
         try:
+            # Snapshot only the path selected for this telemetry request, never a later radio page.
+            route = None
+            if page is None:
+                try:
+                    route = self.route_snapshot()
+                except Exception:
+                    # A concurrent path change must not prevent a normal telemetry exchange.
+                    pass
             message.send()
             subject = "radio neighbours" if page else "telemetry"
             self.progress(step=1, message=f"Waiting for signed {subject} from the node.")
@@ -329,6 +337,8 @@ class Session:
                         if pending.error:
                             self.progress(step=2, message="Received a signed response from the node.")
                             raise EngineError(pending.error)
+                        if route and route["connection"] != "unknown":
+                            return dict(pending.result, route=route)
                         return pending.result
                     remaining = pending.deadline - time.monotonic()
                     if remaining <= 0:
@@ -343,6 +353,10 @@ class Session:
                 self.pending_telemetry = None
 
     def firmware_route(self):
+        """Use the same path observation for firmware review and transfer checks."""
+        return self.route_snapshot()
+
+    def route_snapshot(self):
         """Report only the Mac's first interface and RNS hop count, never an address."""
         key = self.node.hash
         interface = RNS.Transport.next_hop_interface(key)

@@ -2,7 +2,7 @@ import CryptoKit
 import Foundation
 
 /// The first interface and total Reticulum hops observed by the Mac.
-struct FirmwareRoute: Codable, Equatable, Sendable {
+struct ReticulumRoute: Codable, Equatable, Sendable {
     enum Connection: String, Codable, Sendable {
         case tcp, local, lora, reticulum, unknown
     }
@@ -12,6 +12,12 @@ struct FirmwareRoute: Codable, Equatable, Sendable {
 
     var available: Bool { connection != .unknown }
     var indirect: Bool { available && hops > 1 }
+}
+
+/// Keep firmware-specific advice separate from the observed Reticulum path.
+typealias FirmwareRoute = ReticulumRoute
+
+extension FirmwareRoute {
     var canChoosePacing: Bool {
         switch connection {
         case .tcp: hops != 1

@@ -39,20 +39,57 @@ struct NeighbourFilter: Equatable {
 struct NeighbourPanel: View {
     @EnvironmentObject private var m: Manager
     @Environment(\.scenePhase) private var scenePhase
-    @State private var topology = false
+    @Binding var presentation: NeighbourPresentation
     @State private var filter = NeighbourFilter()
     @State private var selection: NeighbourEntry?
     @State private var previous = false
 
-    /// The graph and list share the same data and inspector.
-    init(topology: Bool = false) { _topology = State(initialValue: topology) }
-
     var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 12) {
+                Picker("View", selection: $presentation.topology) {
+                    Text("List").tag(false)
+                    Text("Topology").tag(true)
+                }.labelsHidden().pickerStyle(.segmented).frame(width: 142)
+                if presentation.topology {
+                    RailLine().frame(height: 19)
+                    Picker("Topology mode", selection: $presentation.mode) {
+                        ForEach(TopologyMode.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                    }.labelsHidden().pickerStyle(.segmented).frame(maxWidth: 430)
+                }
+                Spacer(minLength: 0)
+            }
+            if presentation.showsRoute {
+                ManagerRouteDiagram(compact: presentation.combined)
+            }
+            if presentation.showsRadio { radio }
+        }
+        .onChange(of: filter) { _, _ in selection = nil }
+        .onChange(of: m.neighbourLog.partial == nil) { _, _ in previous = false }
+        .onChange(of: m.neighbourLog.partial ?? m.neighbourLog.snapshot) { _, _ in selection = nil }
+    }
+
+    private var radio: some View {
         let log = m.neighbourLog
         let owned = log.address == m.node.id && log.updater == m.profile.identity
         let earlier = previous && log.partial != nil && log.snapshot != nil
         let snapshot = earlier ? log.snapshot : log.partial ?? log.snapshot
-        VStack(alignment: .leading, spacing: 13) {
+        return VStack(alignment: .leading, spacing: 10) {
+            if presentation.combined {
+                HStack {
+                    Text("Radio observations").font(.system(size: 16, weight: .semibold)).accessibilityAddTraits(.isHeader)
+                    if owned, !log.loading, let snapshot, snapshot.count > 0 {
+                        filters
+                    } else {
+                        Spacer()
+                    }
+                    if owned, let snapshot {
+                        Label(snapshot.updated.formatted(date: .abbreviated, time: .shortened), systemImage: "clock")
+                            .font(.system(size: 13)).foregroundStyle(Color.pale).fixedSize()
+                            .accessibilityLabel("Radio observations updated \(snapshot.updated.formatted())")
+                    }
+                }
+            }
             if let restriction = m.neighbourBlock {
                 Note(restriction, "exclamationmark.triangle", .amber)
             }
@@ -68,7 +105,11 @@ struct NeighbourPanel: View {
                 }
                 if let snapshot {
                     let saved = earlier || (log.partial == nil && (m.neighbourRequest != nil || !log.issue.isEmpty))
-                    summary(snapshot, saved: saved)
+                    if presentation.combined {
+                        snapshotStatus(snapshot, saved: saved)
+                    } else {
+                        summary(snapshot, saved: saved)
+                    }
                     if snapshot.count > 0 {
                         observations(snapshot)
                             .task(id: scenePhase == .active ? snapshot : nil) {
@@ -83,7 +124,7 @@ struct NeighbourPanel: View {
                     } else {
                         Note("No entries on the pages received so far.", "clock")
                     }
-                } else if m.neighbourRequest == nil {
+                } else if m.neighbourRequest == nil && m.neighbourBlock == nil {
                     VStack(alignment: .leading, spacing: 10) {
                         Label("Radio neighbours", systemImage: "antenna.radiowaves.left.and.right")
                             .font(.system(size: 20, weight: .semibold))
@@ -93,22 +134,18 @@ struct NeighbourPanel: View {
                 }
             }
         }
-        .onChange(of: log.partial == nil) { _, _ in previous = false }
-        .onChange(of: snapshot) { _, _ in selection = nil }
-        .onChange(of: filter) { _, _ in selection = nil }
     }
 
     /// Show occupied places separately from received identities and the number of known relays.
     private func summary(_ snapshot: NeighbourSnapshot, saved: Bool) -> some View {
         let relays = Set(snapshot.relayed?.entries.compactMap(\.relay) ?? [])
-        let stale = Date.now.timeIntervalSince(snapshot.updated) > 86400
         return VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 14) {
-                metric("Direct neighbours", "antenna.radiowaves.left.and.right", snapshot.direct)
+                metric(presentation.topology ? "Direct identities" : "Direct neighbours", "antenna.radiowaves.left.and.right", snapshot.direct)
                 divider
-                metric("Relayed nodes", "point.3.connected.trianglepath.dotted", snapshot.relayed)
+                metric(presentation.topology ? "Relayed identities" : "Relayed nodes", "point.3.connected.trianglepath.dotted", snapshot.relayed)
                 divider
-                TelemetryMeasurement(title: "Unique relays", icon: "arrow.triangle.branch",
+                TelemetryMeasurement(title: presentation.topology ? "Last relays" : "Unique relays", icon: "arrow.triangle.branch",
                             value: snapshot.relayed == nil ? "—" : "\(relays.count)",
                             note: snapshot.relayed?.complete == true ? "All received" : "Received so far",
                             tint: TelemetryPalette.violet)
@@ -119,13 +156,19 @@ struct NeighbourPanel: View {
                 Spacer(minLength: 4)
                 Text("Data collected since \(snapshot.collectedSince.formatted(date: .abbreviated, time: .shortened))")
             }.font(.system(size: 13)).foregroundStyle(Color.pale)
-            if saved || stale || !snapshot.complete {
-                let state = saved ? "Previous snapshot" : (snapshot.complete ? "Saved snapshot" : "Partial snapshot")
-                let age = stale ? " · Over 24 hours old" : ""
-                let missing = snapshot.complete || m.neighbourRequest != nil ? "" : " · \(snapshot.count) entries received. Full refresh requests every page."
-                Text("\(state)\(age)\(missing)").font(.system(size: 13)).foregroundStyle(Color.amber)
-            }
+            snapshotStatus(snapshot, saved: saved)
         }.telemetryInset(15)
+    }
+
+    /// Keep stale and partial radio data marked independently of the telemetry reply.
+    @ViewBuilder private func snapshotStatus(_ snapshot: NeighbourSnapshot, saved: Bool) -> some View {
+        let stale = Date.now.timeIntervalSince(snapshot.updated) > 86400
+        if saved || stale || !snapshot.complete {
+            let state = saved ? "Previous snapshot" : (snapshot.complete ? "Saved snapshot" : "Partial snapshot")
+            let age = stale ? " · Over 24 hours old" : ""
+            let missing = snapshot.complete || m.neighbourRequest != nil ? "" : " · \(snapshot.count) entries received. Full refresh requests every page."
+            Text("\(state)\(age)\(missing)").font(.system(size: 13)).foregroundStyle(Color.amber)
+        }
     }
 
     private var divider: some View { Rectangle().fill(TelemetryPalette.grid).frame(width: 1, height: 62) }
@@ -135,19 +178,12 @@ struct NeighbourPanel: View {
         let count = Set(page?.entries.map(\.identity) ?? []).count
         return TelemetryMeasurement(title: name, icon: symbol, value: page == nil ? "—" : "\(count)",
                            note: page.map { "\($0.total) / \($0.capacity) slots · \($0.entries.count) read" } ?? "Waiting for page",
-                           tint: name == "Relayed nodes" ? TelemetryPalette.sea : .ice)
+                           tint: page?.table == "relayed" ? TelemetryPalette.sea : .ice)
     }
 
-    /// Apply filters before graph layout or relay grouping, keeping totals scoped to the entire snapshot.
-    @ViewBuilder private func observations(_ snapshot: NeighbourSnapshot) -> some View {
-        let labels = m.neighbourLog.announcedNames.merging(NeighbourNames.local(m.profile.nodes)) { _, saved in saved }
-        let direct = filter.apply(snapshot.direct?.entries ?? [], names: labels)
-        let relayed = filter.apply(snapshot.relayed?.entries ?? [], names: labels)
+    /// Keep the same search and medium controls when the route appears above the radio graph.
+    private var filters: some View {
         HStack(spacing: 9) {
-            Picker("View", selection: $topology) {
-                Text("List").tag(false)
-                Text("Topology").tag(true)
-            }.labelsHidden().pickerStyle(.segmented).frame(width: 152)
             HStack(spacing: 5) {
                 Image(systemName: "magnifyingglass").foregroundStyle(Color.pale)
                 TextField("Name or hash", text: $filter.search).textFieldStyle(.plain)
@@ -165,7 +201,7 @@ struct NeighbourPanel: View {
                 }
             } label: { TelemetryChoice(text: filter.medium) }
                 .menuStyle(.button).menuIndicator(.hidden).buttonStyle(.plain).accessibilityLabel("Filter by medium")
-            if !topology {
+            if !presentation.topology {
                 Menu {
                     Picker("Sort by", selection: $filter.order) {
                         ForEach(NeighbourOrder.allCases, id: \.self) { Text($0.rawValue) }
@@ -174,11 +210,19 @@ struct NeighbourPanel: View {
                     .menuStyle(.button).menuIndicator(.hidden).buttonStyle(.plain).accessibilityLabel("Sort observations")
             }
         }
+    }
+
+    /// Apply filters before graph layout or relay grouping, keeping totals scoped to the entire snapshot.
+    @ViewBuilder private func observations(_ snapshot: NeighbourSnapshot) -> some View {
+        let labels = m.neighbourLog.announcedNames.merging(NeighbourNames.local(m.profile.nodes)) { _, saved in saved }
+        let direct = filter.apply(snapshot.direct?.entries ?? [], names: labels)
+        let relayed = filter.apply(snapshot.relayed?.entries ?? [], names: labels)
+        if !presentation.combined { filters }
         if direct.isEmpty && relayed.isEmpty {
             Note("No observations match the current filters.", "magnifyingglass")
-        } else if topology {
+        } else if presentation.topology {
             NeighbourTopology(centerName: m.node.name, direct: direct, relayed: relayed, names: labels,
-                              selection: $selection)
+                              selection: $selection, compact: presentation.combined)
             if let selection { NeighbourInspector(entry: selection, names: labels) }
         } else {
             if snapshot.direct != nil {
@@ -189,6 +233,8 @@ struct NeighbourPanel: View {
             }
         }
         Note("While this view is active, Manager checks LXMF announces and requests missing names over Reticulum. Names can be shared. Verify the hash.", "person.text.rectangle")
-        Note("These are announces heard by this node. They do not prove a return path. Restarting clears the tables.", "info.circle")
+        if !presentation.topology {
+            Note("These are announces heard by this node. They do not prove a return path. Restarting clears the tables.", "info.circle")
+        }
     }
 }
