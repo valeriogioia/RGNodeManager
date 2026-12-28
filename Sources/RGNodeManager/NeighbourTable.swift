@@ -14,6 +14,7 @@ struct NeighbourTable: View {
     let relayed: Bool
     let entries: [NeighbourEntry]
     let names: [String: String]
+    let spreadingFactor: String?
     @Binding var selection: NeighbourEntry?
 
     private var relays: [String] {
@@ -93,7 +94,7 @@ struct NeighbourTable: View {
             .accessibilityLabel("\(names[entry.identity] ?? "Node") \(entry.identity), \(entry.medium), \(entry.hops) hops")
             .accessibilityValue("RSSI \(entry.signal(0, ratio: false)) dBm, SNR \(entry.signal(0, ratio: true)) dB, \(entry.samples) samples, last heard \(last.formatted())")
             .accessibilityHint(expanded ? "Hide details" : "Show details")
-            if expanded { NeighbourInspector(entry: entry, names: names) }
+            if expanded { NeighbourInspector(entry: entry, names: names, spreadingFactor: spreadingFactor) }
         }
     }
 }
@@ -101,6 +102,7 @@ struct NeighbourTable: View {
 struct NeighbourInspector: View {
     let entry: NeighbourEntry
     let names: [String: String]
+    let spreadingFactor: String?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -110,8 +112,25 @@ struct NeighbourInspector: View {
                 identifier("Relay", relay)
                 Note("Last-leg signal from the relay to the receiving node. Earlier links are unknown.")
             }
-            Text("\(entry.medium) · \(entry.hops) \(entry.hops == 1 ? "hop" : "hops") · \(entry.samples) samples")
+            Text("\(entry.medium) · \(entry.hops) \(entry.hops == 1 ? "hop" : "hops") · \(entry.samples) \(entry.samples == 1 ? "sample" : "samples")")
                 .fontWeight(.medium)
+            Line()
+            Text("Last reception").font(.headline)
+            HStack(alignment: .top, spacing: 20) {
+                SignalIndicator(title: "Signal strength (RSSI)", value: entry.signal(0, ratio: false), unit: "dBm",
+                                rating: SignalRating.strength(entry.rssi.first.flatMap { $0 }))
+                if entry.medium == "LoRa" {
+                    SignalIndicator(title: "Signal quality (SNR)", value: entry.signal(0, ratio: true), unit: "dB",
+                                    rating: SignalRating.snr(entry.snr.first.flatMap { $0 }, factor: spreadingFactor))
+                }
+            }
+            if entry.medium == "LoRa" {
+                Text(SignalRating.factorDescription(spreadingFactor)).foregroundStyle(Color.pale)
+            }
+            if entry.samples == 1 {
+                Note("Only one sample so far. More readings are needed to judge stability.", "info.circle")
+            }
+            Line()
             Grid(alignment: .trailing, horizontalSpacing: 12, verticalSpacing: 6) {
                 GridRow {
                     Text("Signal").gridColumnAlignment(.leading)

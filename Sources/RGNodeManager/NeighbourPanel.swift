@@ -215,6 +215,7 @@ struct NeighbourPanel: View {
     /// Apply filters before graph layout or relay grouping, keeping totals scoped to the entire snapshot.
     @ViewBuilder private func observations(_ snapshot: NeighbourSnapshot) -> some View {
         let labels = m.neighbourLog.announcedNames.merging(NeighbourNames.local(m.profile.nodes)) { _, saved in saved }
+        let spreadingFactor = m.received.contains("sf") ? m.node.settings["sf"] : nil
         let direct = filter.apply(snapshot.direct?.entries ?? [], names: labels)
         let relayed = filter.apply(snapshot.relayed?.entries ?? [], names: labels)
         if !presentation.combined { filters }
@@ -223,13 +224,13 @@ struct NeighbourPanel: View {
         } else if presentation.topology {
             NeighbourTopology(centerName: m.node.name, direct: direct, relayed: relayed, names: labels,
                               selection: $selection, compact: presentation.combined)
-            if let selection { NeighbourInspector(entry: selection, names: labels) }
+            if let selection { NeighbourInspector(entry: selection, names: labels, spreadingFactor: spreadingFactor) }
         } else {
             if snapshot.direct != nil {
-                NeighbourTable(relayed: false, entries: direct, names: labels, selection: $selection)
+                NeighbourTable(relayed: false, entries: direct, names: labels, spreadingFactor: spreadingFactor, selection: $selection)
             }
             if snapshot.relayed != nil {
-                NeighbourTable(relayed: true, entries: relayed, names: labels, selection: $selection)
+                NeighbourTable(relayed: true, entries: relayed, names: labels, spreadingFactor: spreadingFactor, selection: $selection)
             }
         }
         Note("While this view is active, Manager checks LXMF announces and requests missing names over Reticulum. Names can be shared. Verify the hash.", "person.text.rectangle")
