@@ -8,6 +8,17 @@ The maintainer decides when to ship the macOS app and which tested commit to pub
 
 Record each noticeable change in [CHANGELOG.md](../CHANGELOG.md) under `## Unreleased`. Give it a `###` heading and explain what users can now do or what problem was fixed. Keep technical details in [TECHNICAL.md](../TECHNICAL.md). The release notes come directly from the dated changelog section.
 
+### Screenshots for UI and UX changes
+
+Every release that changes the interface or how people use the app must show those changes in the GitHub release notes. For each affected changelog entry, embed a screenshot directly below the explanation. For a changed workflow, show the key steps in order. Releases with no UI or UX changes need no screenshots.
+
+- Use the candidate app with synthetic data. Reuse an image in `docs/screenshots/` if it still matches the candidate. Keep private details out of the images.
+- Give each image descriptive alt text. Use an absolute URL pinned to the release tag so older notes keep showing the right version. Replace the tag, filename and description in this example with those for the candidate.
+
+```markdown
+![One card shows a neighbour acting as both Direct and Relay](https://raw.githubusercontent.com/valeriogioia/RGNodeManager/v1.2.1/docs/screenshots/TopologyDirectRelay.png)
+```
+
 ## Configure the publishing Mac
 
 Run this command once from a trusted checkout on the Mac that will sign app updates.
@@ -24,7 +35,7 @@ Repeated setup reuses the same key and can restore its missing public file. It r
 
 ## Prepare a candidate
 
-The `main` branch is protected. It accepts changes only through a pull request and rejects direct pushes, so prepare the candidate on a `release/*` branch. Start from a clean, current `main` with the local tags up to date. Run commands from the repository root with Git, Python 3, Xcode and Swift 6 available. The examples below use 0.3.0.
+The `main` branch is protected. It accepts changes only through a pull request and rejects direct pushes, so prepare the candidate on a `release/*` branch. Start from a clean, current `main` with the local tags up to date. Run commands from the repository root with Git, Python 3, Xcode and Swift 6 available. The examples below use 0.3.0. After creating the release branch and before running `prepare`, review the pending entries for [UI and UX changes](#screenshots-for-ui-and-ux-changes). Commit any required images and their Markdown in `## Unreleased` so the working tree is clean.
 
 ```sh
 git switch main
@@ -93,7 +104,7 @@ The tool prints the commands for the next steps. Review the selected branch, tag
 
 1. Push the release branch and tag through the configured `origin` remote. If the branch has already been published, you can push just the tag.
 2. Open a pull request from the release branch against `main` and merge it with a merge commit. Squash and rebase merges create new commits and leave the tagged commit outside `main`.
-3. Save the notes from the tagged commit using `tools/release.py notes --commit v0.3.0`. Review the text and include installation details for this build.
+3. Save the notes from the tagged commit using `tools/release.py notes --commit v0.3.0`. Review the text and include installation details for this build. For UI or UX changes, preview the notes on GitHub and confirm the screenshots render inline beside the relevant changes before publishing.
 4. For the newest stable release, use the printed command with `--verify-tag --latest`. Attach all three files and keep their names unchanged. Wait for all uploads before publishing. If publishing an older maintenance build use `--latest=false`. For a preview use `--prerelease` in place of `--latest`. Preserve the repository visibility.
 5. Open [Latest](https://github.com/valeriogioia/RGNodeManager/releases/latest) and check the selected version. Download the [ZIP](https://github.com/valeriogioia/RGNodeManager/releases/latest/download/RGNode-Manager-macOS-arm64.zip), [checksum](https://github.com/valeriogioia/RGNodeManager/releases/latest/download/SHA256SUMS.txt) and [signature](https://github.com/valeriogioia/RGNodeManager/releases/latest/download/RGNode-Manager-macOS-arm64.zip.sig) into an empty directory. Use an authorized account for a private repository. Run `shasum -a 256 -c SHA256SUMS.txt` again and compare all three files with the original package.
 6. The [README](../README.md) and app use [GitHub’s permanent release links](https://docs.github.com/en/repositories/releasing-projects-on-github/linking-to-releases). No per-release edits are needed. Check for the banner from an older app once the release is public.
