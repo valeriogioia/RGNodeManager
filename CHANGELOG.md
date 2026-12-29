@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Direct announcements from apps
+
+In **Combined** and **Radio observations**, one-hop announcements from apps now show **Direct**. A separate **Device** line shows the host name or its shortened identity.
+
 ## 1.3.0 - 2026-12-28
 
 ### Radio signal indicators
