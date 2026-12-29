@@ -237,6 +237,7 @@ function telemetryExamples() {
         ["TelemetryHistory", "Counter history", "Keep each cumulative reading and break the line when a counter resets."],
         ["NeighbourTopology", "Combined", "Open here. Keep separate times and refresh actions for the route and radio observations."],
         ["NeighbourNamesTopology", "Radio observations", "Group by last relay and medium. Keep the signal on the last radio hop."],
+        ["TopologyDevice", "Direct apps", "Keep Direct visible. Identify the host on a separate Device line, using its name or shortened identity."],
         ["TopologyDirectRelay", "Direct neighbour and relay", "Show both roles on the same identity. Select the card to inspect the direct signal."],
         ["TopologyRelayMedia", "One relay on two media", "Keep each medium’s signal and outgoing arrow on its own row."],
         ["NeighbourSignal", "Signal ratings", "Keep the latest RSSI and SNR values, text ratings and the spreading factor caveat together."],

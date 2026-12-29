@@ -4,11 +4,30 @@ import Testing
 @testable import RGNodeManager
 
 /// Use only deterministic synthetic identities. Repeated origins can name different relays.
-private func graphEntry(_ index: Int, relay: Int? = nil, medium: String = "LoRa", hops: Int = 4) -> NeighbourEntry {
+private func graphEntry(_ index: Int, relay: Int? = nil, medium: String = "LoRa",
+                        hops: Int = 4, device: Int? = nil) -> NeighbourEntry {
     NeighbourEntry(identity: String(format: "%032x", index + 1), medium: medium,
-                   relay: relay.map { String(format: "%032x", $0 + 1) }, device: nil,
+                   relay: relay.map { String(format: "%032x", $0 + 1) }, device: device.map { String(format: "%032x", $0 + 1) },
                    hops: relay == nil ? 1 : hops, rssi: [-96, -95, -97, -94], snr: [nil, nil, nil, nil],
                    samples: 1, first: 600, last: 600)
+}
+
+/// Hearing the host separately does not turn an app into a relayed observation.
+@Test(arguments: [false, true]) func directAppKeepsItsOwnDeviceLine(compact: Bool) throws {
+    let host = graphEntry(1)
+    let app = graphEntry(2, device: 1)
+    let graph = NeighbourDiagram(direct: [app, host], relayed: [], compact: compact)
+    for scale in [NeighbourDiagram.minimumScale, 1] {
+        let branches = graph.layout(width: 544, scale: scale).branches
+        #expect(branches.count == 2)
+        #expect(branches.allSatisfy { $0.relayFrame == nil && $0.links.count == 1 })
+        let program = try #require(branches.first { $0.first == app }?.origins.first)
+        let radio = try #require(branches.first { $0.first == host }?.origins.first)
+        #expect(program.entry.device == radio.entry.identity)
+        #expect(program.unknownFrame == nil && program.target == nil)
+        #expect(program.frame.height >= radio.frame.height + 15)
+        #expect(!program.frame.intersects(radio.frame))
+    }
 }
 
 /// A relay is a group with its own last-leg medium. Drawing it creates no direct observation.
@@ -54,7 +73,7 @@ private func graphEntry(_ index: Int, relay: Int? = nil, medium: String = "LoRa"
 
 /// Two media share a name and a card, but each arrow retains its own role and signal source.
 @Test func directRelaySeparatesRadioLinks() throws {
-    let direct = graphEntry(1)
+    let direct = graphEntry(1, device: 2)
     let forwarded = graphEntry(7, relay: 1, medium: "Bluetooth")
     let mixed = NeighbourDiagram(direct: [direct], relayed: [forwarded], compact: true)
     let layout = mixed.layout(width: 544, scale: 0.55)
@@ -65,6 +84,7 @@ private func graphEntry(_ index: Int, relay: Int? = nil, medium: String = "LoRa"
     let bluetooth = try #require(branch.links.first { $0.medium == "Bluetooth" })
     #expect(lora.direct == direct && !lora.forwards)
     #expect(bluetooth.direct == nil && bluetooth.forwards)
+    #expect(abs(bluetooth.start.y - lora.start.y - lora.rowHeight) < 0.001)
     #expect(lora.start.y < bluetooth.start.y && lora.end.y < bluetooth.end.y)
     #expect(lora.start.y > frame.minY && bluetooth.start.y < frame.maxY)
     #expect(branch.origins.first?.target?.y == bluetooth.start.y)
