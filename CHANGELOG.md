@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Neighbour selection in Topology
+
+Click anywhere on a neighbour card, including the header, to see its details. The highlight now covers the whole card. On a relay with two radio links, you can still select each direct reading separately.
+
 ### Direct announcements from apps
 
 In **Combined** and **Radio observations**, one-hop announcements from apps now show **Direct**. A separate **Device** line shows the host name or its shortened identity.
