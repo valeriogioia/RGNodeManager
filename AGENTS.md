@@ -74,3 +74,4 @@ Human contributors: see [CONTRIBUTING.md](CONTRIBUTING.md) for the contributor-f
 ## Releases
 - Follow [docs/releasing.md](docs/releasing.md). Only prepare a release, change the version or build number in `tools/Info.plist`, create a release tag or publish a build when the maintainer requests that release.
 - Record user-visible changes under `## Unreleased` in [CHANGELOG.md](CHANGELOG.md). Preserve the permanent latest-release links and the fixed Apple Silicon ZIP filename.
+- When a release changes the UI or UX, include inline screenshots in the GitHub release notes that illustrate each change. Use synthetic data and follow the [screenshot checklist](docs/releasing.md#screenshots-for-ui-and-ux-changes).
