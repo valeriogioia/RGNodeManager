@@ -302,13 +302,19 @@ struct NeighbourTopology: View {
                     connection(start, target, medium: "Earlier hops", bend: target.x - (target.x - start.x) * 0.22)
                 }
             }
-            VStack(spacing: 0) {
-                if origin.entry.relay == nil { branchHeader(origin.entry, scale: scale) }
-                observation(origin.entry, scale: scale)
+            let selected = selection?.id == origin.entry.id
+            let shape = RoundedRectangle(cornerRadius: 8)
+            observationButton(origin.entry) {
+                VStack(spacing: 0) {
+                    if origin.entry.relay == nil { branchHeader(origin.entry, scale: scale) }
+                    observation(origin.entry, scale: scale)
+                }
+                .frame(width: frame.width, height: frame.height)
+                .background(selected ? Color.coral.opacity(0.18) : .clear, in: shape)
+                .background(Color.navy, in: shape)
+                .overlay(shape.strokeBorder(selected ? Color.coral : TelemetryPalette.grid))
+                .contentShape(shape)
             }
-            .frame(width: frame.width, height: frame.height)
-            .background(Color.navy, in: RoundedRectangle(cornerRadius: 8))
-            .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(TelemetryPalette.grid))
             .position(x: frame.midX, y: frame.midY)
         }
     }
@@ -321,7 +327,7 @@ struct NeighbourTopology: View {
         let selected = selection.map { entry in links.contains { $0.direct?.id == entry.id } } ?? false
         let rowHeight = mixed ? links[0].rowHeight : frame.height
         return VStack(spacing: 0) {
-            if mixed { relayName(label).frame(height: NeighbourDiagram.Link.nameHeight) }
+            if mixed { relayName(label).padding(.horizontal, 4).frame(height: NeighbourDiagram.Link.nameHeight) }
             ForEach(links) { link in
                 if let entry = link.direct {
                     let role = link.forwards ? "Direct · Relay" : "Direct"
@@ -340,9 +346,10 @@ struct NeighbourTopology: View {
                                 Text(signal).monospacedDigit().foregroundStyle(tint(entry.medium))
                             }
                         }
+                        .padding(.horizontal, 4)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                         .background(selection?.id == entry.id ? Color.coral.opacity(0.18) : .clear,
-                                    in: RoundedRectangle(cornerRadius: 10))
+                                    in: RoundedRectangle(cornerRadius: mixed ? 10 : 12))
                         .contentShape(Rectangle())
                     }
                     .frame(height: rowHeight)
@@ -355,12 +362,12 @@ struct NeighbourTopology: View {
                         }
                         Text(single && !mixed ? "Last relay" : "Relay · \(link.medium)").foregroundStyle(Color.pale)
                     }
-                    .frame(height: rowHeight)
+                    .padding(.horizontal, 4).frame(height: rowHeight)
                     .accessibilityElement(children: .ignore).accessibilityLabel(detail).help(detail)
                 }
             }
         }
-        .font(.system(size: 12)).lineLimit(1).minimumScaleFactor(0.75).padding(.horizontal, 4)
+        .font(.system(size: 12)).lineLimit(1).minimumScaleFactor(0.75)
         .frame(width: frame.width, height: frame.height)
         .background(Color.navy, in: RoundedRectangle(cornerRadius: 12))
         .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(selected ? Color.coral : color))
@@ -466,37 +473,31 @@ struct NeighbourTopology: View {
             .help(detail)
     }
 
-    /// Select an origin and its measured leg. Never transfer one origin's signal to another.
+    /// Keep the observation details under the optional direct header within the same button.
     private func observation(_ entry: NeighbourEntry, scale: CGFloat) -> some View {
-        let selected = entry.id == selection?.id
         let name = names[entry.identity]
         let hops = entry.hops == 1 ? "1 hop" : "\(entry.hops) hops"
         let strength = entry.rssi.first.flatMap { $0 }.map { "\($0.formatted()) dBm" } ?? "—"
-        return observationButton(entry) {
-            VStack(alignment: .leading, spacing: 1) {
-                HStack(spacing: 4) {
-                    if entry.device != nil { Image(systemName: "app") }
-                    Text(name ?? shortID(entry.identity))
-                        .font(.system(size: scale < 0.75 ? 12 : 14, weight: .semibold,
-                                      design: name == nil ? .monospaced : .default)).truncationMode(.middle)
-                    Spacer(minLength: 0)
-                    Text(hops).foregroundStyle(Color.pale).layoutPriority(1)
-                    if !compact && scale < 0.75 {
-                        Text(strength).foregroundStyle(tint(entry.medium)).layoutPriority(1)
-                    }
-                }
-                if let device = entry.device { deviceLabel(device) }
-                if !compact && scale >= 0.75 {
-                    Text((entry.relay == nil ? "" : "Last hop ") + (signalText(entry) ?? "—"))
-                        .foregroundStyle(tint(entry.medium)).minimumScaleFactor(0.85)
+        return VStack(alignment: .leading, spacing: 1) {
+            HStack(spacing: 4) {
+                if entry.device != nil { Image(systemName: "app") }
+                Text(name ?? shortID(entry.identity))
+                    .font(.system(size: scale < 0.75 ? 12 : 14, weight: .semibold,
+                                  design: name == nil ? .monospaced : .default)).truncationMode(.middle)
+                Spacer(minLength: 0)
+                Text(hops).foregroundStyle(Color.pale).layoutPriority(1)
+                if !compact && scale < 0.75 {
+                    Text(strength).foregroundStyle(tint(entry.medium)).layoutPriority(1)
                 }
             }
-            .monospacedDigit().font(.system(size: 12)).lineLimit(1)
-            .padding(.horizontal, 8).frame(maxHeight: .infinity)
-            .background(selected ? Color.coral.opacity(0.18) : Color.clear, in: RoundedRectangle(cornerRadius: 6))
-            .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(selected ? Color.coral : .clear))
-            .contentShape(Rectangle())
+            if let device = entry.device { deviceLabel(device) }
+            if !compact && scale >= 0.75 {
+                Text((entry.relay == nil ? "" : "Last hop ") + (signalText(entry) ?? "—"))
+                    .foregroundStyle(tint(entry.medium)).minimumScaleFactor(0.85)
+            }
         }
+        .monospacedDigit().font(.system(size: 12)).lineLimit(1)
+        .padding(.horizontal, 8).frame(maxHeight: .infinity)
     }
 
     /// Keep both ends visible in small marks. The full label is available on focus and hover.
