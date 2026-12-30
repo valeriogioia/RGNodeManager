@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 1.6.0 - 2026-12-30
+
 ### Follow a selected neighbour through the radio graph
 
 Open **Telemetry → Neighbours → Topology** and select a neighbour in **Combined** or **Radio observations**. The selected card stays red. Cyan outlines mark the relays and receiver, and other branches fade. Click the same card again to restore the full graph.
