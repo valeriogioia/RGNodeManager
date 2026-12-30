@@ -237,6 +237,7 @@ function telemetryExamples() {
         ["TelemetryHistory", "Counter history", "Keep each cumulative reading and break the line when a counter resets."],
         ["NeighbourTopology", "Combined", "Open here. Keep separate times and refresh actions for the route and radio observations."],
         ["NeighbourNamesTopology", "Radio observations", "Follow arrows up through the hop bands. Only the final radio link has a measured signal."],
+        ["TopologyRoles", "Neighbour roles", "Hover over the role or its info icon for an explanation above the pointer. Select a highlighted card again to close its details."],
         ["TopologyDevice", "Direct apps", "Keep Direct visible. Identify the host on a separate Device line, using its name or shortened identity."],
         ["TopologyHops", "Crowded hop bands", "Stagger two rows at the same distance. Give every card a clear path to its next hop. Select Observations to inspect alternate readings."],
         ["TopologyRelayMedia", "One relay on two media", "Keep each medium selectable and give it a separate arrow to the receiver."],
@@ -249,7 +250,7 @@ function telemetryExamples() {
         ["TopologyRadioOff", "Radio collection off", "Keep route refresh available when telemetry access permits it."],
     ];
     return '<section><div class="bar"><h2>Telemetry examples</h2>' + sources("TelemetryActivity") +
-        sources("TelemetryChart") + sources("ManagerRouteDiagram") + sources("NeighbourTopology") + sources("NeighbourDiagram") +
+        sources("TelemetryChart") + sources("ManagerRouteDiagram") + sources("NeighbourTopology") + sources("NeighbourDiagram") + sources("NeighbourRole") +
         sources("TelemetryRoute") + '</div>' + examples.map(([file, label, note]) =>
             '<figure class="specimen">' + picture("../docs/screenshots/" + file, note, label, 1280, "preview") +
             '<figcaption class="caption">' + label + ' · ' + note + '</figcaption></figure>').join("") +
