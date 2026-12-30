@@ -2,17 +2,41 @@
 
 ## Unreleased
 
-### See neighbour details beside the topology
+## 1.5.0 - 2026-12-30
 
-Select a neighbour in **Combined** or **Radio observations** to see its identity, signal ratings, history and reception times in a right sidebar. The panel scrolls independently and overlays the graph in smaller windows. Choose **Observation** to compare paths when available. For relayed readings, the panel names the last radio link measured by the receiver.
+### See neighbour details beside the graph
 
-### Understand neighbour roles
+Open **Telemetry → Neighbours → Topology** and select a neighbour in **Combined** or **Radio observations**. A sidebar opens on the right with the neighbour’s identity, signal ratings, history and reception times. Scroll through the details without moving the graph. If the same neighbour was heard in more than one way, use **Observation** to compare readings.
 
-Hover over **Direct**, **Relay**, **Direct · Relay** or the adjacent info icon in Topology to see what your node heard. The explanation appears just above the pointer.
+![Falcon selected in Combined with its signal ratings and history in the sidebar](https://raw.githubusercontent.com/valeriogioia/RGNodeManager/v1.5.0/docs/screenshots/NeighbourSidebar.png)
 
-### Deselect a neighbour in Topology
+Select another neighbour to switch instantly. For relayed announcements, the sidebar names the link your board measured. Here, Oak’s announcement arrived through Falcon. The signal readings describe only the last hop from **Falcon to Hill Station**.
 
-Click the selected card again to clear the highlight and close its details. On a card with two radio links, click the other row to switch readings.
+![Oak selected two hops away, with Falcon identified as the last relay](https://raw.githubusercontent.com/valeriogioia/RGNodeManager/v1.5.0/docs/screenshots/NeighbourSidebarRelay.png)
+
+In smaller windows, the sidebar overlays the right side of the graph and keeps the selected card in view. **List** still opens details in the row.
+
+![Radio observations in a smaller window with Falcon visible beside the panel](https://raw.githubusercontent.com/valeriogioia/RGNodeManager/v1.5.0/docs/screenshots/NeighbourSidebarCompact.png)
+
+### Understand Direct, Relay and Direct · Relay
+
+Hover over a role or its **ⓘ** icon to see what your board heard. For example, **Direct · Relay** means your board heard the neighbour’s own announcements and those it forwarded for others.
+
+![A tooltip above Falcon explains Direct · Relay alongside Direct and Relay cards](https://raw.githubusercontent.com/valeriogioia/RGNodeManager/v1.5.0/docs/screenshots/TopologyRoleHint.png)
+
+### Click again to clear the selection
+
+Click the selected card again, press **Esc** or click **×** to close the sidebar and clear the highlight. On a card with both LoRa and Bluetooth, click the other row to switch radio links.
+
+![The graph fills the available width again after deselecting Oak](https://raw.githubusercontent.com/valeriogioia/RGNodeManager/v1.5.0/docs/screenshots/TopologyDeselected.png)
+
+### Update or install
+
+In **Settings → General**, choose **Check now**, then **Update…** and **Download Update**. Once the download is verified, choose **Restart now** or reopen Manager later.
+
+For a first installation, use a Mac with Apple silicon running macOS 14 Sonoma or later. Extract `RGNode-Manager-macOS-arm64.zip` and move **RGNode Manager** to **Applications**.
+
+Radio observations require [RGNode firmware](https://github.com/lucamartinetti/RGNode) 2.0.11 or later with **Radio neighbours** enabled. Updating Manager leaves your board’s firmware unchanged.
 
 ## 1.4.0 - 2026-12-30
 
