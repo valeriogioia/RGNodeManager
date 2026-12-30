@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Deselect a neighbour in Topology
+
+Click the selected card again to clear the highlight and close its details. On a card with two radio links, click the other row to switch readings.
+
 ## 1.4.0 - 2026-12-30
 
 ### See how many hops away each neighbour is

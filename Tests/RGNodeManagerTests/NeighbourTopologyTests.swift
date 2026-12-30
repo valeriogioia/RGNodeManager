@@ -212,3 +212,28 @@ private func checkGeometry(_ layout: NeighbourDiagram.Layout) {
         }
     }
 }
+
+/// Activate a neighbour twice to dismiss its details, including after inspecting an alternate path.
+@Test func topologyTogglesSelectedCard() {
+    let direct = graphEntry(1, device: 2)
+    let viaOne = graphEntry(1, relay: 8)
+    let viaTwo = graphEntry(1, relay: 9)
+    for entry in [direct, viaOne] {
+        let first = NeighbourDiagram.toggledSelection(entry, current: nil)
+        #expect(first == entry)
+        #expect(NeighbourDiagram.toggledSelection(entry, current: first) == nil)
+    }
+    #expect(NeighbourDiagram.toggledSelection(direct, current: viaOne) == nil)
+    #expect(NeighbourDiagram.toggledSelection(viaTwo, current: viaOne) == viaTwo)
+    #expect(NeighbourDiagram.toggledSelection(direct, current: graphEntry(3, device: 2)) == direct)
+}
+
+/// Moving to the other radio row selects that reading instead of closing the inspector.
+@Test func topologyTogglesEachMediumSeparately() {
+    let lora = graphEntry(1)
+    let bluetooth = graphEntry(1, medium: "Bluetooth")
+    let next = NeighbourDiagram.toggledSelection(bluetooth, current: lora, multipleRows: true)
+    #expect(next == bluetooth)
+    #expect(NeighbourDiagram.toggledSelection(bluetooth, current: next, multipleRows: true) == nil)
+    #expect(NeighbourDiagram.toggledSelection(lora, current: next, multipleRows: true) == lora)
+}

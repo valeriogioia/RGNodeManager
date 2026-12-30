@@ -199,8 +199,7 @@ struct NeighbourTopology: View {
                                         style: StrokeStyle(lineWidth: 1, dash: [4, 4])))
             .accessibilityElement(children: .ignore).accessibilityLabel("\(label) for \(labelFor(entry.identity))")
         case .path(let entry, _):
-            let selected = selection?.id == entry.id
-            observationButton(entry) {
+            observationButton(entry) { selected in
                 VStack(spacing: 3) {
                     name(entry.identity)
                     if !compact {
@@ -229,7 +228,7 @@ struct NeighbourTopology: View {
             if mixed { name(station.id).padding(.horizontal, 6).frame(height: 22) }
             ForEach(station.links) { link in
                 if let entry = link.direct {
-                    observationButton(entry, role: link.role) {
+                    observationButton(entry, role: link.role, multipleRows: mixed) { highlighted in
                         VStack(spacing: 2) {
                             if !mixed { name(station.id) }
                             Text(link.role).foregroundStyle(Color.pale)
@@ -239,7 +238,7 @@ struct NeighbourTopology: View {
                         }
                         .padding(.horizontal, 5)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        .background(selected && (!mixed || selection?.medium == link.medium) ? Color.coral.opacity(0.18) : .clear, in: shape)
+                        .background(highlighted ? Color.coral.opacity(0.18) : .clear, in: shape)
                         .contentShape(Rectangle())
                     }
                 } else {
@@ -337,7 +336,7 @@ struct NeighbourTopology: View {
 
     /// Share keyboard activation and the full observation label between origin and relay cards.
     private func observationButton(_ entry: NeighbourEntry, role: String? = nil,
-                                   @ViewBuilder label: () -> some View) -> some View {
+                                   multipleRows: Bool = false, @ViewBuilder label: (Bool) -> some View) -> some View {
         let name = names[entry.identity] ?? "Identity"
         let hops = entry.hops == 1 ? "1 hop" : "\(entry.hops) hops"
         let source = entry.relay.map { "via relay \(names[$0] ?? "") \($0), last hop" }
@@ -348,11 +347,13 @@ struct NeighbourTopology: View {
         let detail = ["\(name) \(entry.identity)", hops, entry.medium, source, host,
                       signalText(entry) ?? "Signal not reported"]
             .compactMap { $0 }.joined(separator: ", ")
-        return Button { selection = entry } label: { label() }
+        let next = NeighbourDiagram.toggledSelection(entry, current: selection, multipleRows: multipleRows)
+        let selected = next == nil
+        return Button { selection = next } label: { label(selected) }
             .buttonStyle(.plain)
             .accessibilityLabel(detail)
-            .accessibilityHint("Show the observation details below the graph.")
-            .accessibilityAddTraits(selection?.id == entry.id ? .isSelected : [])
+            .accessibilityHint(selected ? "Hide the observation details." : "Show the observation details below the graph.")
+            .accessibilityAddTraits(selected ? .isSelected : [])
             .help(detail)
     }
 
