@@ -2,9 +2,31 @@
 
 ## Unreleased
 
+## 1.6.0 - 2026-12-30
+
 ### Follow a selected neighbour through the radio graph
 
-In **Combined** or **Radio observations**, select a neighbour to highlight its path to the receiver. The selected card stays red, relays stand out in cyan and other branches fade. Dashed cyan arrows mark inferred hops. The final radio link stays solid for LoRa and dashed violet for Bluetooth. Select the same card again to restore the full graph.
+Open **Telemetry → Neighbours → Topology** and select a neighbour in **Combined** or **Radio observations**. The selected card stays red. Cyan outlines mark the relays and receiver, and other branches fade. Click the same card again to restore the full graph.
+
+Dashed cyan arrows show inferred hops. In this example, Hill Station heard Oak’s announcement from Falcon over LoRa. Only that last radio link, shown in solid cyan, was measured.
+
+![Oak’s three-hop announcement passes through an unknown relay and Falcon to Hill Station over LoRa](https://raw.githubusercontent.com/valeriogioia/RGNodeManager/v1.6.0/docs/screenshots/TopologyPath.png)
+
+### Tell LoRa and Bluetooth apart
+
+When the same relay uses both radios, only the link that carried the selected announcement stands out. A dashed violet arrow marks a Bluetooth last hop.
+
+![Falcon’s Bluetooth link to Hill Station is highlighted in violet while its LoRa link is dimmed](https://raw.githubusercontent.com/valeriogioia/RGNodeManager/v1.6.0/docs/screenshots/TopologyPathBluetooth.png)
+
+### Update or install
+
+RGNode Manager 1.6.0 is signed with Developer ID and notarized by Apple.
+
+In **Settings → General**, choose **Check now**, then **Update…** and **Download Update**. Once Manager verifies the download, choose **Restart now** or reopen the app later.
+
+For a first installation, use a Mac with Apple silicon running macOS 14 Sonoma or later. Extract `RGNode-Manager-macOS-arm64.zip` and move **RGNode Manager** to **Applications**.
+
+Radio observations require [RGNode firmware](https://github.com/lucamartinetti/RGNode) 2.0.11 or later with **Radio neighbours** enabled. Updating Manager leaves your board’s firmware unchanged.
 
 ## 1.5.0 - 2026-12-30
 
