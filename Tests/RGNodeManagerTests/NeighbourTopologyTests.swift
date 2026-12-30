@@ -122,8 +122,8 @@ private func checkGeometry(_ layout: NeighbourDiagram.Layout) {
     let obstruction = layout.arrows.contains { arrow in
         let up = CGRect(x: arrow.start.x - 1, y: arrow.bendStart.y, width: 2, height: arrow.start.y - arrow.bendStart.y)
         let bend = CGRect(x: 0, y: arrow.bendEnd.y, width: layout.width, height: arrow.bendStart.y - arrow.bendEnd.y)
-        let tip = CGRect(x: arrow.end.x - arrow.wing, y: arrow.end.y,
-                         width: 2 * arrow.wing, height: arrow.bendEnd.y - arrow.end.y)
+        let tip = CGRect(x: arrow.end.x - arrow.highlightedWing, y: arrow.end.y,
+                         width: 2 * arrow.highlightedWing, height: arrow.bendEnd.y - arrow.end.y)
         return frames.contains { $0.intersects(up) || $0.intersects(bend) || $0.intersects(tip) }
     }
     #expect(!obstruction)
@@ -305,4 +305,56 @@ private func checkGeometry(_ layout: NeighbourDiagram.Layout) {
                              y: (layout.height - view.height) * anchor.y, width: view.width, height: view.height)
         #expect(visible.contains(card.frame))
     }
+}
+
+/// A busy last relay must light only the chosen branch, including every inferred group.
+@Test(arguments: [true, false]) func topologySelectedPath(compact: Bool) {
+    let source = graphEntry(1, relay: 8, hops: 5)
+    let other = graphEntry(1, relay: 9, hops: 3)
+    let sibling = graphEntry(2, relay: 8, hops: 4)
+    let relay = graphEntry(8)
+    let graph = NeighbourDiagram(direct: [relay], relayed: [source, other, sibling], compact: compact)
+    let layout = graph.layout(width: 732)
+    let cards = layout.tiers.flatMap(\.cards)
+    #expect(cards.allSatisfy { $0.item.emphasis(for: nil) == .normal })
+    #expect(layout.arrows.allSatisfy { !$0.isOnPath(nil) })
+    let path = layout.arrows.filter { $0.isOnPath(source) }
+    #expect(path.count == source.hops)
+    #expect(path.filter { $0.medium != nil }.map(\.source) == [relay.identity])
+    #expect(path.filter { $0.medium == nil }.allSatisfy { $0.source == source.id })
+    #expect(cards.filter { $0.item.emphasis(for: source) == .origin }.map(\.id) == [source.id])
+    #expect(cards.filter { $0.item.emphasis(for: source) == .relay }.map(\.id)
+            == [relay.identity, source.id, source.id, source.id])
+    #expect(cards.filter { $0.item.emphasis(for: relay) != .muted }.map(\.id) == [relay.identity])
+    #expect(layout.arrows.filter { $0.isOnPath(relay) }.count == 1)
+    #expect(cards.filter { $0.item.emphasis(for: other) == .relay }.map(\.id) == [graphEntry(9).identity, other.id])
+}
+
+/// The same identity can use multiple media through one relay, including an alternate sidebar reading.
+@Test func topologySelectedRadio() {
+    let direct = graphEntry(1)
+    let loRa = graphEntry(1, relay: 2, hops: 2)
+    let bluetooth = graphEntry(1, relay: 2, medium: "Bluetooth", hops: 2)
+    for own in [[direct], []] {
+        let graph = NeighbourDiagram(direct: own, relayed: [loRa, bluetooth])
+        let layout = graph.layout(width: 544)
+        for reading in [loRa, bluetooth] {
+            let path = layout.arrows.filter { $0.isOnPath(reading) }
+            #expect(path.compactMap(\.medium) == [reading.medium])
+            #expect(path.filter { $0.medium == nil }.map(\.source) == (own.isEmpty ? [reading.id] : []))
+            let cards = layout.tiers.flatMap(\.cards)
+            #expect(cards.filter { $0.item.emphasis(for: reading) == .origin }.map(\.id)
+                    == [own.isEmpty ? reading.id : direct.identity])
+            #expect(cards.filter { $0.item.emphasis(for: reading) == .relay }.map(\.id) == [graphEntry(2).identity])
+        }
+    }
+}
+
+/// A partial table can jump straight to 255 hops. One dashed group represents the missing stations.
+@Test func topologySelectedSparsePath() {
+    let source = graphEntry(1, relay: 8, hops: 255)
+    let layout = NeighbourDiagram(direct: [], relayed: [source]).layout(width: 544)
+    let cards = layout.tiers.flatMap(\.cards)
+    #expect(cards.map { $0.item.emphasis(for: source) } == [.relay, .relay, .origin])
+    #expect(layout.arrows.allSatisfy { $0.isOnPath(source) })
 }

@@ -18,6 +18,11 @@ struct NeighbourDiagram {
         var hasDirect: Bool { links.contains { $0.direct != nil } }
     }
 
+    /// A named relay can also have its own direct reading. Highlight only its role in this observation.
+    enum Emphasis {
+        case normal, muted, origin, relay
+    }
+
     enum Item: Identifiable {
         case station(Station)
         case path(NeighbourEntry, unknown: Int)
@@ -26,6 +31,19 @@ struct NeighbourDiagram {
             switch self {
             case .station(let station): station.id
             case .path(let entry, _): entry.id
+            }
+        }
+
+        /// Inferred hops belong to a single observation, even when other paths share an endpoint.
+        func emphasis(for selection: NeighbourEntry?) -> Emphasis {
+            guard let selection else { return .normal }
+            switch self {
+            case .station(let station):
+                if station.hasDirect && station.id == selection.identity { return .origin }
+                return station.id == selection.relay ? .relay : .muted
+            case .path(let entry, let unknown):
+                guard entry.id == selection.id else { return .muted }
+                return unknown == 0 ? .origin : .relay
             }
         }
     }
@@ -56,6 +74,16 @@ struct NeighbourDiagram {
         let bendEnd: CGPoint
         let end: CGPoint
         let wing: CGFloat
+
+        // Leave room for adjacent arrowheads where many paths converge on a single relay.
+        var highlightedWing: CGFloat { min(7, max(3, wing * 2)) }
+
+        /// Earlier segments use the full reading ID. Only the matching radio carries the last hop.
+        func isOnPath(_ selection: NeighbourEntry?) -> Bool {
+            guard let selection else { return false }
+            guard let medium else { return source == selection.id }
+            return medium == selection.medium && source == (selection.relay ?? selection.identity)
+        }
     }
 
     struct Layout {

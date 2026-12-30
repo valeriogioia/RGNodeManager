@@ -2,6 +2,7 @@ import Charts
 import SwiftUI
 
 enum TelemetryPalette {
+    static let path = Color(rgb: 0x34E5F6)
     static let sea = Color(rgb: 0x59D9C6)
     static let violet = Color(rgb: 0xB49AFF)
     static let soft = Color(rgb: 0xAFB6D7)

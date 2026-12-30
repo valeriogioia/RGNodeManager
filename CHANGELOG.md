@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Follow a selected neighbour through the radio graph
+
+In **Combined** or **Radio observations**, select a neighbour to highlight its path to the receiver. The selected card stays red, relays stand out in cyan and other branches fade. Dashed cyan arrows mark inferred hops. The final radio link stays solid for LoRa and dashed violet for Bluetooth. Select the same card again to restore the full graph.
+
 ## 1.5.0 - 2026-12-30
 
 ### See neighbour details beside the graph
