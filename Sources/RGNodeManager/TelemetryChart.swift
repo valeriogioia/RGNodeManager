@@ -21,13 +21,15 @@ extension View {
 struct TelemetryChoice: View {
     let text: String
     var icon = ""
+    var expanded = false
 
     var body: some View {
         HStack(spacing: 8) {
             if !icon.isEmpty { Image(systemName: icon).foregroundStyle(Color.ice) }
-            Text(text)
+            Text(text).lineLimit(1).truncationMode(.middle)
+            if expanded { Spacer(minLength: 0) }
             Image(systemName: "chevron.down").font(.system(size: 10, weight: .semibold)).foregroundStyle(Color.pale)
-        }.font(.system(size: 14, weight: .medium)).fixedSize()
+        }.font(.system(size: 14, weight: .medium)).fixedSize(horizontal: !expanded, vertical: true)
             .padding(.horizontal, 12).frame(height: 32)
             .background(Color.navy, in: RoundedRectangle(cornerRadius: 7))
             .overlay(RoundedRectangle(cornerRadius: 7).strokeBorder(Color.border))

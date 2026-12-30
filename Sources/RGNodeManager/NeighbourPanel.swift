@@ -40,6 +40,8 @@ struct NeighbourPanel: View {
     @EnvironmentObject private var m: Manager
     @Environment(\.scenePhase) private var scenePhase
     @Binding var presentation: NeighbourPresentation
+    @Binding var inspection: NeighbourInspection?
+    let coveredWidth: CGFloat
     @State private var filter = NeighbourFilter()
     @State private var selection: NeighbourEntry?
     @State private var previous = false
@@ -64,9 +66,20 @@ struct NeighbourPanel: View {
             }
             if presentation.showsRadio { radio }
         }
-        .onChange(of: filter) { _, _ in selection = nil }
+        .onChange(of: m.node.id) { _, _ in clearSelection() }
+        .onChange(of: m.neighbourLog.loading) { _, _ in clearSelection() }
+        .onChange(of: filter) { _, _ in clearSelection() }
+        .onChange(of: previous) { _, _ in clearSelection() }
+        .onChange(of: presentation.topology) { _, _ in clearSelection() }
+        .onChange(of: presentation.showsRadio) { _, _ in clearSelection() }
         .onChange(of: m.neighbourLog.partial == nil) { _, _ in previous = false }
-        .onChange(of: m.neighbourLog.partial ?? m.neighbourLog.snapshot) { _, _ in selection = nil }
+        .onChange(of: m.neighbourLog.partial ?? m.neighbourLog.snapshot) { _, _ in clearSelection() }
+    }
+
+    /// Never leave details from another table, filter or snapshot visible.
+    private func clearSelection() {
+        selection = nil
+        inspection = nil
     }
 
     private var radio: some View {
@@ -214,7 +227,7 @@ struct NeighbourPanel: View {
 
     /// Apply filters before graph layout or relay grouping, keeping totals scoped to the entire snapshot.
     @ViewBuilder private func observations(_ snapshot: NeighbourSnapshot) -> some View {
-        let labels = m.neighbourLog.announcedNames.merging(NeighbourNames.local(m.profile.nodes)) { _, saved in saved }
+        let labels = m.neighbourLabels
         let spreadingFactor = m.received.contains("sf") ? m.node.settings["sf"] : nil
         let direct = filter.apply(snapshot.direct?.entries ?? [], names: labels)
         let relayed = filter.apply(snapshot.relayed?.entries ?? [], names: labels)
@@ -222,9 +235,13 @@ struct NeighbourPanel: View {
         if direct.isEmpty && relayed.isEmpty {
             Note("No observations match the current filters.", "magnifyingglass")
         } else if presentation.topology {
+            let selected = Binding<NeighbourEntry?>(
+                get: { inspection?.entry },
+                set: { choice in
+                    inspection = choice.map { NeighbourInspection($0, direct: direct, relayed: relayed) }
+                })
             NeighbourTopology(centerName: m.node.name, direct: direct, relayed: relayed, names: labels,
-                              selection: $selection, compact: presentation.combined)
-            if let selection { NeighbourInspector(entry: selection, names: labels, spreadingFactor: spreadingFactor) }
+                              selection: selected, compact: presentation.combined, coveredWidth: coveredWidth)
         } else {
             if snapshot.direct != nil {
                 NeighbourTable(relayed: false, entries: direct, names: labels, spreadingFactor: spreadingFactor, selection: $selection)
@@ -237,5 +254,11 @@ struct NeighbourPanel: View {
         if !presentation.topology {
             Note("These are announces heard by this node. They do not prove a return path. Restarting clears the tables.", "info.circle")
         }
+    }
+}
+
+extension Manager {
+    var neighbourLabels: [String: String] {
+        neighbourLog.announcedNames.merging(NeighbourNames.local(profile.nodes)) { _, saved in saved }
     }
 }

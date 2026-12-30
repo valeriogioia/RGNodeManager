@@ -17,6 +17,7 @@ struct TelemetryPanel: View {
     @State private var historyCounter: TelemetryCounter?
     @State private var full = false
     @State private var neighbours = NeighbourPresentation()
+    @State private var inspection: NeighbourInspection?
 
     private var routeOnly: Bool { tab == .neighbours && !neighbours.showsRadio }
 
@@ -36,6 +37,36 @@ struct TelemetryPanel: View {
     }
 
     var body: some View {
+        GeometryReader { workspace in
+            let layout = NeighbourSidebarLayout(workspace: workspace.size.width)
+            let show = tab == .neighbours && neighbours.topology && neighbours.showsRadio && inspection != nil
+            let covered = show && layout.overlay ? layout.width : 0
+            panel(coveredWidth: covered)
+                .padding(.horizontal, 28).padding(.top, size.short ? 14 : 22).padding(.bottom, 18)
+                .padding(.trailing, show && !layout.overlay ? layout.width : 0)
+                .frame(width: workspace.size.width, height: workspace.size.height, alignment: .topLeading)
+                .overlay(alignment: .trailing) {
+                    if show, let inspection {
+                        NeighbourSidebar(
+                            inspection: inspection, names: m.neighbourLabels, receiver: m.node.name,
+                            spreadingFactor: m.received.contains("sf") ? m.node.settings["sf"] : nil,
+                            choose: { self.inspection?.entry = $0 }, close: { self.inspection = nil }
+                        )
+                        .frame(width: layout.width)
+                        .shadow(color: .black.opacity(layout.overlay ? 0.3 : 0), radius: 8, x: -4)
+                    }
+                }
+        }
+        .onChange(of: tab) { _, _ in inspection = nil }
+        .task(id: m.node.id) {
+            await m.loadTelemetryHistory()
+            if needsSetup && last == nil && tab == .overview { tab = .setup }
+        }
+        .task(id: m.node.id) { await m.loadNeighbours() }
+    }
+
+    /// Keep the main scroller independent of the inspector and preserve the current telemetry tab.
+    private func panel(coveredWidth: CGFloat) -> some View {
         VStack(alignment: .leading, spacing: size.short ? 10 : 15) {
             VStack(alignment: .leading, spacing: 5) {
                 HStack {
@@ -60,15 +91,10 @@ struct TelemetryPanel: View {
                         Note("Last request: \(failure). Check the connection and the requester address in Setup.",
                              "exclamationmark.triangle", .amber)
                     }
-                    content
+                    content(coveredWidth: coveredWidth)
                 }.padding(1).frame(maxWidth: .infinity, alignment: .leading).padding(.bottom, 12)
             }.id(tab)
         }
-        .task(id: m.node.id) {
-            await m.loadTelemetryHistory()
-            if needsSetup && last == nil && tab == .overview { tab = .setup }
-        }
-        .task(id: m.node.id) { await m.loadNeighbours() }
     }
 
     private var navigation: some View {
@@ -214,12 +240,13 @@ struct TelemetryPanel: View {
         tab = .history
     }
 
-    @ViewBuilder private var content: some View {
+    /// Carry the width hidden by a compact inspector down to the radio canvas.
+    @ViewBuilder private func content(coveredWidth: CGFloat) -> some View {
         if needsSetup && tab != .setup && tab != .neighbours && last != nil {
             Note("Access is disabled for this Mac. Showing saved readings.", "lock", .amber)
         }
         if tab == .neighbours {
-            NeighbourPanel(presentation: $neighbours)
+            NeighbourPanel(presentation: $neighbours, inspection: $inspection, coveredWidth: coveredWidth)
         } else if tab == .setup {
             TelemetrySetup().disabled(m.neighbourRequest != nil)
         } else if tab == .history {

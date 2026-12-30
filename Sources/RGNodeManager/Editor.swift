@@ -277,10 +277,17 @@ struct SettingsView: View {
                     }.id(m.section)
                 }
                 if m.section != .telemetry || !m.changes.isEmpty {
-                    Line()
-                    footer
+                    VStack(spacing: 0) {
+                        Line()
+                        footer
+                    }
+                    .padding(.horizontal, m.section == .telemetry ? 28 : 0)
+                    .padding(.bottom, m.section == .telemetry ? 18 : 0)
                 }
-            }.padding(.horizontal, 28).padding(.top, size.short ? 14 : 22).padding(.bottom, 18)
+            }
+            .padding(.horizontal, m.section == .telemetry ? 0 : 28)
+            .padding(.top, m.section == .telemetry ? 0 : (size.short ? 14 : 22))
+            .padding(.bottom, m.section == .telemetry ? 0 : 18)
         }
     }
 
