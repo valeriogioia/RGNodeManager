@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 1.4.0 - 2026-12-30
+
 ### See how many hops away each neighbour is
 
 Open **Telemetry → Neighbours** and choose **Combined** or **Radio observations**. Your board is at the top. Each arrow points to the next hop toward it. When a level gets crowded, cards split into two staggered rows. Both rows are the same distance from your board.
