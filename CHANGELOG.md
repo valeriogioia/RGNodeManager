@@ -2,17 +2,27 @@
 
 ## Unreleased
 
-### Radio neighbours by hop distance
+## 1.4.0 - 2026-12-30
 
-**Combined** and **Radio observations** now place the receiver at the top and group neighbours by hop count. Crowded groups use two staggered rows so each arrow can point to its next hop. Select a directly heard neighbour and open **Observations** to inspect announcements also heard through a relay.
+### See how many hops away each neighbour is
 
-### Neighbour selection in Topology
+Open **Telemetry → Neighbours** and choose **Combined** or **Radio observations**. Your board is at the top. Each arrow points to the next hop toward it. When a level gets crowded, cards split into two staggered rows. Both rows are the same distance from your board.
 
-Click anywhere on a neighbour card, including the header, to see its details. The highlight now covers the whole card. On a relay with two radio links, you can still select each direct reading separately.
+Dotted lines mark inferred hops. The graph shows how announcements arrived. Messages can take a different path.
 
-### Direct announcements from apps
+![Sixteen one-hop neighbours in two staggered rows, each with its own arrow to the receiver](https://raw.githubusercontent.com/valeriogioia/RGNodeManager/v1.4.0/docs/screenshots/TopologyHops.png)
 
-In **Combined** and **Radio observations**, one-hop announcements from apps now show **Direct**. A separate **Device** line shows the host name or its shortened identity.
+### See direct and relayed announcements on one card
+
+If your board hears the same identity directly and through a relay, it appears once at **1 hop**. Select the card and open **Observations** to compare the readings. For apps, **Device** identifies the host. It adds no extra hop.
+
+![Field App is direct and was also heard through Falcon at two hops. The Observations menu offers both readings.](https://raw.githubusercontent.com/valeriogioia/RGNodeManager/v1.4.0/docs/screenshots/TopologyDeviceCompact.png)
+
+### Select the whole card
+
+Click anywhere on a neighbour card, including its header, to open the details. The highlight now covers the entire card. If a neighbour uses both LoRa and Bluetooth, select either row to inspect that radio link.
+
+![The selected Falcon card shows separate LoRa and Bluetooth readings](https://raw.githubusercontent.com/valeriogioia/RGNodeManager/v1.4.0/docs/screenshots/TopologyRelayMedia.png)
 
 ## 1.3.0 - 2026-12-28
 
