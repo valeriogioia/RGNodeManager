@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Radio neighbours by hop distance
+
+**Combined** and **Radio observations** now place the receiver at the top and group neighbours by hop count. Crowded groups use two staggered rows so each arrow can point to its next hop. Select a directly heard neighbour and open **Observations** to inspect announcements also heard through a relay.
+
 ### Neighbour selection in Topology
 
 Click anywhere on a neighbour card, including the header, to see its details. The highlight now covers the whole card. On a relay with two radio links, you can still select each direct reading separately.

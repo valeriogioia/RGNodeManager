@@ -12,88 +12,35 @@ private func graphEntry(_ index: Int, relay: Int? = nil, medium: String = "LoRa"
                    samples: 1, first: 600, last: 600)
 }
 
-/// Hearing the host separately does not turn an app into a relayed observation.
+/// Keep the app and device separate, even when the host also announces in its own right.
 @Test(arguments: [false, true]) func directAppKeepsItsOwnDeviceLine(compact: Bool) throws {
     let host = graphEntry(1)
     let app = graphEntry(2, device: 1)
     let graph = NeighbourDiagram(direct: [app, host], relayed: [], compact: compact)
-    for scale in [NeighbourDiagram.minimumScale, 1] {
-        let branches = graph.layout(width: 544, scale: scale).branches
-        #expect(branches.count == 2)
-        #expect(branches.allSatisfy { $0.relayFrame == nil && $0.links.count == 1 })
-        let program = try #require(branches.first { $0.first == app }?.origins.first)
-        let radio = try #require(branches.first { $0.first == host }?.origins.first)
-        #expect(program.entry.device == radio.entry.identity)
-        #expect(program.unknownFrame == nil && program.target == nil)
-        #expect(program.frame.height >= radio.frame.height + 15)
-        #expect(!program.frame.intersects(radio.frame))
-    }
+    let layout = graph.layout(width: 544)
+    #expect(layout.tiers.map(\.hop) == [1])
+    #expect(layout.arrows.count == 2)
+    #expect(layout.arrows.allSatisfy { $0.destination == nil && $0.medium == "LoRa" })
+    let reading = try #require(graph.stations.first { $0.id == app.identity }?.links.first?.direct)
+    #expect(reading.device == host.identity)
 }
 
-/// A relay is a group with its own last-leg medium. Drawing it creates no direct observation.
-@Test func topologyPreservesObservedBranches() {
-    let source = graphEntry(1)
-    let bluetooth = graphEntry(1, medium: "Bluetooth")
-    let throughOne = graphEntry(2, relay: 1)
-    let sameRelay = graphEntry(3, relay: 1)
-    let otherMedium = graphEntry(2, relay: 1, medium: "Bluetooth")
-    let otherRelay = graphEntry(2, relay: 12)
-    let direct = [source, bluetooth]
-    let relayed = [throughOne, sameRelay, otherMedium, otherRelay]
-    let graph = NeighbourDiagram(direct: direct, relayed: relayed)
-    let branches = graph.layout(width: 732, scale: 1).branches
-    #expect(branches.count == 2)
-    let shared = branches.first { $0.first.relay == source.identity }
-    #expect(shared?.origins.map(\.entry) == [throughOne, sameRelay, otherMedium])
-    #expect(shared?.links.compactMap(\.direct) == [source, bluetooth])
-    #expect(shared?.links.allSatisfy(\.forwards) == true)
-    #expect(branches.contains { $0.first == otherRelay && $0.links.first?.direct == nil })
-    let reordered = NeighbourDiagram(direct: Array(direct.reversed()), relayed: Array(relayed.reversed()))
-    #expect(graph.groups == reordered.groups)
+/// Only the direct card remains. Every alternate reading stays available to the inspector.
+@Test func topologyKeepsAlternateReadings() throws {
+    let direct = graphEntry(1, device: 7)
+    let viaOne = graphEntry(1, relay: 8, hops: 2)
+    let viaTwo = graphEntry(1, relay: 9, medium: "Bluetooth", hops: 3)
+    let graph = NeighbourDiagram(direct: [direct], relayed: [viaOne, viaTwo])
+    #expect(Set(graph.alternatives[direct.identity] ?? []) == [viaOne, viaTwo])
+    #expect(graph.stations.filter(\.hasDirect).map(\.id) == [direct.identity])
+    #expect(graph.stations.flatMap(\.origins).isEmpty)
+    #expect(graph.layout(width: 732).tiers.count == 1)
+    let filtered = NeighbourDiagram(direct: [], relayed: [viaTwo])
+    #expect(filtered.depths == [2, 3])
+    #expect(filtered.stations.first?.links.first?.direct == nil)
 }
 
-/// One directly heard relay replaces its standalone origin, preserving all seven forwarded signals.
-@Test(arguments: [false, true]) func directRelayHasOneCardAndOneLink(compact: Bool) throws {
-    let source = graphEntry(40)
-    let rows = (0..<7).map { graphEntry($0, relay: 40, hops: $0 < 4 ? 3 : 2) }
-    let snapshot = [source] + rows
-    let graph = NeighbourDiagram(direct: [source], relayed: rows, compact: compact)
-    let layout = graph.layout(width: 732, scale: 0.82)
-    #expect(layout.branches.count == 1)
-    let branch = try #require(layout.branches.first)
-    let relay = try #require(branch.relayFrame)
-    #expect(branch.origins.map(\.entry) == rows)
-    #expect(branch.origins.compactMap(\.unknownFrame).count == 4)
-    #expect(branch.links.count == 1)
-    let link = try #require(branch.links.first)
-    #expect(link.direct == source && link.forwards)
-    #expect(link.start.x == relay.maxX && link.end.x < layout.receiver.minX)
-    #expect(Set(branch.origins.map(\.entry) + branch.links.compactMap(\.direct)) == Set(snapshot))
-}
-
-/// Two media share a name and a card, but each arrow retains its own role and signal source.
-@Test func directRelaySeparatesRadioLinks() throws {
-    let direct = graphEntry(1, device: 2)
-    let forwarded = graphEntry(7, relay: 1, medium: "Bluetooth")
-    let mixed = NeighbourDiagram(direct: [direct], relayed: [forwarded], compact: true)
-    let layout = mixed.layout(width: 544, scale: 0.55)
-    #expect(layout.branches.count == 1)
-    let branch = try #require(layout.branches.first)
-    let frame = try #require(branch.relayFrame)
-    let lora = try #require(branch.links.first { $0.medium == "LoRa" })
-    let bluetooth = try #require(branch.links.first { $0.medium == "Bluetooth" })
-    #expect(lora.direct == direct && !lora.forwards)
-    #expect(bluetooth.direct == nil && bluetooth.forwards)
-    #expect(abs(bluetooth.start.y - lora.start.y - lora.rowHeight) < 0.001)
-    #expect(lora.start.y < bluetooth.start.y && lora.end.y < bluetooth.end.y)
-    #expect(lora.start.y > frame.minY && bluetooth.start.y < frame.maxY)
-    #expect(branch.origins.first?.target?.y == bluetooth.start.y)
-    let filtered = NeighbourDiagram(direct: [direct], relayed: []).layout(width: 544, scale: 1)
-    #expect(filtered.branches.first?.relayFrame == nil)
-    #expect(filtered.branches.first?.origins.first?.entry == direct)
-}
-
-/// A shortened ID or a shared display name cannot associate a direct signal with a different relay.
+/// Different identities with the same label or shortened hash must retain their own paths.
 @Test func topologyUsesFullIdentities() throws {
     let direct = graphEntry(1)
     let other = graphEntry(65_537)
@@ -102,95 +49,166 @@ private func graphEntry(_ index: Int, relay: Int? = nil, medium: String = "LoRa"
     let search = NeighbourFilter(search: "Same name")
     let graph = NeighbourDiagram(direct: search.apply([direct], names: labels),
                                   relayed: search.apply([row], names: labels))
-    let layout = graph.layout(width: 732, scale: 1)
-    #expect(layout.branches.count == 2)
-    let relay = try #require(layout.branches.first { $0.relayFrame != nil })
-    #expect(relay.links.first?.direct == nil)
-    #expect(layout.branches.contains { $0.first == direct })
+    #expect(graph.stations.count == 2)
+    #expect(graph.stations.first { $0.id == other.identity }?.hasDirect == false)
+    #expect(graph.stations.first { $0.id == direct.identity }?.links.first?.direct == direct)
 }
 
-/// The receiver and all observation cards must remain visible and disjoint, even with 32 origins on one relay.
-@Test(arguments: [false, true]) func topologyFramesStaySeparated(compact: Bool) {
+/// A station has one card across media. Arrows retain their own role, medium and signal source.
+@Test func directRelaySeparatesRadioLinks() throws {
+    let lora = graphEntry(1, device: 3)
+    let bluetooth = graphEntry(1, medium: "Bluetooth")
+    let forwarded = graphEntry(7, relay: 1, medium: "Bluetooth", hops: 2)
+    for own in [[lora], [lora, bluetooth]] {
+        let graph = NeighbourDiagram(direct: own, relayed: [forwarded], compact: true)
+        let layout = graph.layout(width: 544)
+        #expect(layout.tiers.map { $0.cards.count } == [1, 1])
+        let station = try #require(graph.stations.first)
+        #expect(station.links.compactMap(\.direct) == own)
+        #expect(station.links.map(\.forwards) == [false, true])
+        #expect(station.links[0].role == "Direct")
+        #expect(station.links[1].role == (own.count == 1 ? "Relay" : "Direct · Relay"))
+        #expect(layout.arrows.compactMap(\.medium) == ["LoRa", "Bluetooth"])
+        #expect(layout.arrows.last?.destination == lora.identity)
+        #expect(layout.arrows[0].end.x < layout.arrows[1].end.x)
+    }
+}
+
+/// Each direct relay replaces a standalone origin, preserving all seven forwarded signals.
+@Test(arguments: [false, true]) func directRelayHasOneCardAndOneLink(compact: Bool) throws {
+    let source = graphEntry(40)
+    let rows = (0..<7).map { graphEntry($0, relay: 40, hops: $0 < 4 ? 3 : 2) }
+    let graph = NeighbourDiagram(direct: [source], relayed: rows, compact: compact)
+    let layout = graph.layout(width: 732)
+    #expect(graph.stations.count == 1)
+    #expect(graph.stations[0].links[0].role == "Direct · Relay")
+    #expect(graph.stations[0].links[0].direct == source)
+    #expect(graph.stations[0].origins == rows)
+    #expect(layout.tiers.map { $0.cards.count } == [1, 7, 4])
+    #expect(layout.arrows.filter { $0.destination == nil }.count == 1)
+    #expect(layout.arrows.filter { $0.destination == source.identity }.count == 7)
+    #expect(layout.arrows.filter { $0.source == $0.destination }.count == 4)
+    let reordered = NeighbourDiagram(direct: [source], relayed: Array(rows.reversed()), compact: compact)
+    #expect(graph.stations == reordered.stations)
+}
+
+/// A direct neighbour in the lower row must always point to the receiver through a free gutter.
+@Test(arguments: [true, false]) func sixteenIndependentArrows(compact: Bool) throws {
+    let direct = (0..<16).map { graphEntry($0) }
+    let graph = NeighbourDiagram(direct: direct, relayed: [], compact: compact)
+    let layout = graph.layout(width: 1740)
+    let tier = try #require(layout.tiers.first)
+    #expect(tier.staggered)
+    #expect(tier.cards.filter { $0.frame.minY == tier.top }.count == 8)
+    #expect(Set(layout.arrows.map(\.source)) == Set(direct.map(\.identity)))
+    #expect(Set(layout.arrows.map(\.end.x)).count == 16)
+    for (card, arrow) in zip(tier.cards, layout.arrows) {
+        #expect(arrow.source == card.id && arrow.destination == nil)
+        #expect(arrow.start.x == card.frame.midX && arrow.start.y == card.frame.minY)
+        #expect(arrow.end.y == layout.receiver.maxY + 1)
+    }
+}
+
+/// Check the vertical parts of every arrow and the entire horizontal space containing its curve.
+private func checkGeometry(_ layout: NeighbourDiagram.Layout) {
+    let bounds = CGRect(x: 0, y: 0, width: layout.width, height: layout.height)
+    let frames = [layout.receiver] + layout.tiers.flatMap { $0.cards.map(\.frame) }
+    #expect(frames.allSatisfy { bounds.contains($0) })
+    let overlap = frames.enumerated().contains { index, frame in
+        frames.dropFirst(index + 1).contains { $0.intersects(frame) }
+    }
+    #expect(!overlap)
+    let obstruction = layout.arrows.contains { arrow in
+        let up = CGRect(x: arrow.start.x - 1, y: arrow.bendStart.y, width: 2, height: arrow.start.y - arrow.bendStart.y)
+        let bend = CGRect(x: 0, y: arrow.bendEnd.y, width: layout.width, height: arrow.bendStart.y - arrow.bendEnd.y)
+        let tip = CGRect(x: arrow.end.x - arrow.wing, y: arrow.end.y,
+                         width: 2 * arrow.wing, height: arrow.bendEnd.y - arrow.end.y)
+        return frames.contains { $0.intersects(up) || $0.intersects(bend) || $0.intersects(tip) }
+    }
+    #expect(!obstruction)
+    #expect(layout.arrows.allSatisfy { $0.start.y > $0.bendStart.y && $0.bendStart.y > $0.bendEnd.y && $0.bendEnd.y > $0.end.y })
+}
+
+/// Check full tables with one busy relay, independent relays and dual-role stations at every size.
+@Test(arguments: [true, false]) func topologyFramesStaySeparated(compact: Bool) {
     let direct = (0..<16).map { graphEntry($0) }
     for relayCount in [1, 2, 3, 5, 16, 32] {
-        let relayed = (0..<32).map { graphEntry($0 + 16, relay: 60 + $0 % relayCount) }
-        let graph = NeighbourDiagram(direct: direct, relayed: relayed, compact: compact)
-        for width in [CGFloat(544), 732, 876] {
-            for scale in [CGFloat(0.4), 0.75, 1] {
-                let (hub, branches) = graph.layout(width: width, scale: scale)
-                let bounds = CGRect(x: 0, y: 0, width: width, height: graph.height * scale)
-                #expect(bounds.contains(hub))
-                #expect(hub.maxX == bounds.maxX - 1)
-                #expect(abs(hub.midY - bounds.midY) < 0.001)
-                #expect(branches.count == 16 + relayCount)
-                #expect(branches.flatMap(\.origins).count == 48)
-                let origins = branches.flatMap(\.origins)
-                let frames = origins.map(\.frame) + origins.compactMap(\.unknownFrame) + branches.compactMap(\.relayFrame)
-                #expect(branches.compactMap(\.relayFrame).count == relayCount)
-                #expect(frames.allSatisfy { bounds.contains($0) && !hub.intersects($0) })
-                let overlap = frames.enumerated().contains { index, frame in
-                    frames.dropFirst(index + 1).contains { $0.intersects(frame) }
-                }
-                #expect(!overlap)
-                #expect(branches.flatMap(\.links).allSatisfy { abs($0.start.x - hub.midX) > abs($0.end.x - hub.midX) })
+        for base in [0, 60] {
+            let rows = (0..<32).map { index in
+                graphEntry(index + 100, relay: base + index % relayCount,
+                           medium: index < 16 ? "LoRa" : "Bluetooth", hops: 2 + index % 4)
+            }
+            let graph = NeighbourDiagram(direct: direct, relayed: rows, compact: compact)
+            #expect(Set(graph.stations.flatMap(\.origins)) == Set(rows))
+            #expect(Set(graph.stations.flatMap(\.links).compactMap(\.direct)) == Set(direct))
+            for width in [CGFloat(544), 732, 876, 1760, 3100] {
+                let layout = graph.layout(width: width)
+                #expect(layout.tiers.map(\.hop) == [1, 2, 3, 4, 5])
+                #expect(layout.tiers[1].cards.count == 32)
+                #expect(layout.arrows.count == graph.stations.flatMap(\.links).count + rows.reduce(0) { $0 + $1.hops - 1 })
+                checkGeometry(layout)
             }
         }
     }
 }
 
-/// Every direct row remains selectable when all 16 identities also relay on both media.
-@Test(arguments: [false, true]) func dualRoleCardsPreserveFullTables(compact: Bool) throws {
-    let direct = (0..<16).map { graphEntry($0) }
-    let relayed = (0..<32).map { graphEntry($0 + 100, relay: $0 % 16, medium: $0 < 16 ? "LoRa" : "Bluetooth") }
-    let graph = NeighbourDiagram(direct: direct, relayed: relayed, compact: compact)
-    for scale in [CGFloat(0.55), 1] {
-        let layout = graph.layout(width: 544, scale: scale)
-        let bounds = CGRect(x: 0, y: 0, width: 544, height: graph.height * scale)
-        let branches = layout.branches
-        #expect(branches.count == 16)
-        #expect(branches.flatMap(\.links).count == 32)
-        #expect(Set(branches.flatMap(\.links).compactMap(\.direct)) == Set(direct))
-        #expect(Set(branches.flatMap(\.origins).map(\.entry)) == Set(relayed))
-        var previous: CGFloat = 0
-        for branch in branches {
-            let frame = try #require(branch.relayFrame)
-            #expect(bounds.contains(frame) && frame.minY > previous)
-            #expect(branch.links.allSatisfy { $0.start.y > frame.minY && $0.start.y < frame.maxY })
-            #expect(branch.links.first?.direct?.identity == branch.first.relay)
-            #expect(branch.links.last?.direct == nil)
-            previous = frame.maxY
-        }
-    }
-}
-
-/// A missing table does not generate any paths. A single relay stays separate from the receiver.
+/// Partial snapshots never create a direct measurement or invent an identity for a missing hop.
 @Test func topologyPartialTables() {
-    let empty = NeighbourDiagram(direct: [], relayed: []).layout(width: 544, scale: 1)
-    #expect(empty.branches.isEmpty)
+    let empty = NeighbourDiagram(direct: [], relayed: []).layout(width: 544)
+    #expect(empty.tiers.isEmpty && empty.arrows.isEmpty)
     let entry = graphEntry(2, relay: 9)
-    let partial = NeighbourDiagram(direct: [], relayed: [entry]).layout(width: 544, scale: 1)
-    #expect(partial.branches.count == 1)
-    #expect(partial.branches.first?.origins.map(\.entry) == [entry])
-    #expect(partial.receiver == empty.receiver)
+    let partial = NeighbourDiagram(direct: [], relayed: [entry])
+    #expect(partial.stations.first?.links.first?.direct == nil)
+    #expect(partial.stations.first?.origins == [entry])
+    #expect(partial.layout(width: 544).receiver == empty.receiver)
 }
 
-/// A long route still takes one row. The count excludes the named relay and the last radio link.
+/// Retain exact origin distances and compress missing levels without sharing anonymous relays.
 @Test func topologyBoundsUnknownHops() throws {
     let rows = [2, 3, 6, 255].map { graphEntry($0, relay: 99, hops: $0) }
-    let graph = NeighbourDiagram(direct: [], relayed: rows)
-    let layout = graph.layout(width: 732, scale: 1)
-    let branch = try #require(layout.branches.first)
-    let relay = try #require(branch.relayFrame)
-    let link = try #require(branch.links.first)
-    #expect(layout.branches.count == 1 && link.start.x == relay.maxX)
-    #expect(link.end.x < layout.receiver.minX && link.end.x > link.start.x)
-    #expect(branch.origins.map(\.unknownCount) == [253, 4, 1, 0])
-    #expect(branch.origins.compactMap(\.unknownFrame).count == 3)
-    for origin in branch.origins {
-        let target = try #require(origin.target)
-        #expect(target.x < relay.minX && target.x > origin.frame.maxX)
-        #expect((origin.unknownFrame == nil) == (origin.entry.hops == 2))
+    let layout = NeighbourDiagram(direct: [], relayed: rows).layout(width: 732)
+    #expect(layout.tiers.map(\.hop) == [1, 2, 3, 6, 255])
+    for entry in rows {
+        let boxes = layout.tiers.flatMap(\.cards).compactMap { card -> Int? in
+            if case .path(let row, let count) = card.item, entry == row { return count }
+            return nil
+        }
+        #expect(boxes.last == 0)
+        #expect(boxes.reduce(0, +) == entry.hops - 2)
     }
-    let direct = NeighbourDiagram(direct: [graphEntry(0)], relayed: []).layout(width: 544, scale: 1)
-    #expect(direct.branches[0].relayFrame == nil && direct.branches[0].origins[0].unknownFrame == nil)
+    checkGeometry(layout)
+}
+
+/// A repeated origin can reach different last relays. Its path and signal belong to that observation only.
+@Test func topologyPreservesObservedBranches() {
+    let source = graphEntry(1)
+    let rows = [graphEntry(2, relay: 1), graphEntry(2, relay: 9),
+                graphEntry(2, relay: 1, medium: "Bluetooth", hops: 3)]
+    let graph = NeighbourDiagram(direct: [source], relayed: rows)
+    #expect(graph.stations.count == 2)
+    #expect(graph.alternatives.isEmpty)
+    let layout = graph.layout(width: 732)
+    for row in rows {
+        let edges = layout.arrows.filter { $0.source == row.id }
+        #expect(edges.first?.destination == row.relay)
+        #expect(edges.dropFirst().allSatisfy { $0.destination == row.id })
+        #expect(graph.stations.first { $0.id == row.relay }?.origins.contains(row) == true)
+    }
+}
+
+/// Changing the window width or filtering out a neighbour must never strand a second-row arrow.
+@Test func topologyOddCountsAndResize() {
+    for count in 1...16 {
+        let direct = (0..<count).map { graphEntry($0) }
+        let rows = (0..<count).map { graphEntry($0 + 100, relay: $0, hops: 3) }
+        let graph = NeighbourDiagram(direct: direct, relayed: rows)
+        for width in [CGFloat(544), 787, 1094, 1760, 2900] {
+            let layout = graph.layout(width: width)
+            checkGeometry(layout)
+            #expect(layout.arrows.count == 3 * count)
+            let endpoints = layout.arrows.filter { $0.destination == nil }.map(\.end.x)
+            #expect(endpoints == endpoints.sorted())
+            #expect(Set(endpoints).count == count)
+        }
+    }
 }

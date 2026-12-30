@@ -236,10 +236,10 @@ function telemetryExamples() {
         ["TelemetryRadio", "Radio health", "Bars show hourly CRC errors. A point at zero distinguishes a quiet hour from a gap."],
         ["TelemetryHistory", "Counter history", "Keep each cumulative reading and break the line when a counter resets."],
         ["NeighbourTopology", "Combined", "Open here. Keep separate times and refresh actions for the route and radio observations."],
-        ["NeighbourNamesTopology", "Radio observations", "Group by last relay and medium. Keep the signal on the last radio hop."],
+        ["NeighbourNamesTopology", "Radio observations", "Follow arrows up through the hop bands. Only the final radio link has a measured signal."],
         ["TopologyDevice", "Direct apps", "Keep Direct visible. Identify the host on a separate Device line, using its name or shortened identity."],
-        ["TopologyDirectRelay", "Direct neighbour and relay", "Show both roles on the same identity. Select the card to inspect the direct signal."],
-        ["TopologyRelayMedia", "One relay on two media", "Keep each medium’s signal and outgoing arrow on its own row."],
+        ["TopologyHops", "Crowded hop bands", "Stagger two rows at the same distance. Give every card a clear path to its next hop. Select Observations to inspect alternate readings."],
+        ["TopologyRelayMedia", "One relay on two media", "Keep each medium selectable and give it a separate arrow to the receiver."],
         ["NeighbourSignal", "Signal ratings", "Keep the latest RSSI and SNR values, text ratings and the spreading factor caveat together."],
         ["NeighbourSignalUnknown", "Spreading factor unavailable", "Keep the SNR value visible and explain how to obtain a rating."],
         ["TopologyActive", "Active route", "Show the Mac’s request and the board’s reply from one exchange."],
@@ -249,7 +249,7 @@ function telemetryExamples() {
         ["TopologyRadioOff", "Radio collection off", "Keep route refresh available when telemetry access permits it."],
     ];
     return '<section><div class="bar"><h2>Telemetry examples</h2>' + sources("TelemetryActivity") +
-        sources("TelemetryChart") + sources("ManagerRouteDiagram") + sources("NeighbourTopology") +
+        sources("TelemetryChart") + sources("ManagerRouteDiagram") + sources("NeighbourTopology") + sources("NeighbourDiagram") +
         sources("TelemetryRoute") + '</div>' + examples.map(([file, label, note]) =>
             '<figure class="specimen">' + picture("../docs/screenshots/" + file, note, label, 1280, "preview") +
             '<figcaption class="caption">' + label + ' · ' + note + '</figcaption></figure>').join("") +
