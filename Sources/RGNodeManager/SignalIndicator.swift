@@ -6,6 +6,7 @@ struct SignalIndicator: View {
     let value: String
     let unit: String
     let rating: SignalRating?
+    var inline = false
 
     private var color: Color {
         switch rating {
@@ -18,16 +19,21 @@ struct SignalIndicator: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text(title).foregroundStyle(Color.pale)
-            HStack(alignment: .firstTextBaseline, spacing: 4) {
-                Text(value).font(.system(size: 24, weight: .semibold)).monospacedDigit()
-                Text(unit).foregroundStyle(Color.pale)
+            let stack = inline ? AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: 4))
+                : AnyLayout(VStackLayout(alignment: .leading, spacing: 6))
+            stack {
+                Text(title).foregroundStyle(Color.pale)
+                if inline { Spacer(minLength: 4) }
+                HStack(alignment: .firstTextBaseline, spacing: 4) {
+                    Text(value).font(.system(size: inline ? 15 : 24, weight: .semibold)).monospacedDigit()
+                    Text(unit).foregroundStyle(Color.pale)
+                }
             }
             if let rating {
                 HStack(spacing: 3) {
                     ForEach(0..<5) { index in
                         Capsule().fill(index < rating.rawValue ? color : Color.fine)
-                            .frame(width: 17, height: 6)
+                            .frame(width: inline ? 30 : 17, height: 6)
                     }
                     Text(rating.label).fontWeight(.semibold).foregroundStyle(color).padding(.leading, 5)
                 }

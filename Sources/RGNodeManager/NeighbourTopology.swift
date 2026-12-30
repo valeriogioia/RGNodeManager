@@ -8,6 +8,7 @@ struct NeighbourTopology: View {
     let names: [String: String]
     @Binding var selection: NeighbourEntry?
     var compact = false
+    var coveredWidth: CGFloat = 0
     @Environment(\.managerSize) private var size
     @State private var viewport: CGFloat = 0
     @State private var zoom: CGFloat = 0
@@ -21,13 +22,37 @@ struct NeighbourTopology: View {
         let scale = max(fit, zoom)
         VStack(alignment: .leading, spacing: 10) {
             controls(graph, scale: scale, fit: fit)
-            GeometryReader { area in
-                if scale > fit {
-                    ScrollView([.horizontal, .vertical]) {
+            ZStack(alignment: .topLeading) {
+                GeometryReader { area in
+                    let visible = max(1, area.size.width - max(0, coveredWidth - inset - 16))
+                    if scale > fit || coveredWidth > 0 {
+                        let anchor = layout.anchor(for: selection, scale: scale,
+                                                   viewport: CGSize(width: visible, height: area.size.height))
+                        ScrollViewReader { reader in
+                            ScrollView(scale > fit ? [.horizontal, .vertical] : .horizontal) {
+                                drawing(layout, scale: scale).id("radioCanvas")
+                            }
+                            .defaultScrollAnchor(anchor)
+                            .frame(width: visible)
+                            .task(id: anchor) {
+                                guard selection != nil else { return }
+                                await Task.yield()
+                                guard !Task.isCancelled else { return }
+                                reader.scrollTo("radioCanvas", anchor: anchor)
+                            }
+                        }
+                    } else {
                         drawing(layout, scale: scale)
-                    }.defaultScrollAnchor(.center)
-                } else {
-                    drawing(layout, scale: scale)
+                    }
+                }
+                if let selection, let card = layout.card(for: selection), scale == fit {
+                    // Keep the reveal target outside the graph’s horizontal scroller.
+                    VStack(spacing: 0) {
+                        Color.clear.frame(height: card.frame.minY * scale)
+                        RevealNeighbourCard().frame(height: card.frame.height * scale)
+                            .id(card.frame.midY * scale)
+                    }
+                    .allowsHitTesting(false).accessibilityHidden(true)
                 }
             }
             .frame(height: layout.height * fit + (scale > fit ? min(200, layout.height * (scale - fit)) : 0))
@@ -35,7 +60,6 @@ struct NeighbourTopology: View {
             if scale > fit {
                 Text("Scroll to pan. Choose Fit to see the whole graph.").foregroundStyle(Color.ice)
             }
-            if let selection { summary(selection, graph: graph) }
             Text(compact ? "Radio observations show received announcements. Messages can take a different path."
                  : "Arrows point toward the receiver. Dotted lines show inferred hops. Signal readings cover only the last radio link. A relay counts as direct only when the board hears its own announcement.")
                 .foregroundStyle(Color.pale).fixedSize(horizontal: false, vertical: true)
@@ -45,12 +69,15 @@ struct NeighbourTopology: View {
         .overlayPreferenceValue(RoleHover.self) { hover in
             if let hover {
                 GeometryReader { area in
-                    NeighbourRoleTip(role: hover.role, pointer: area[hover.pointer], width: area.size.width)
+                    NeighbourRoleTip(role: hover.role, pointer: area[hover.pointer], width: max(1, area.size.width - max(0, coveredWidth - 16)))
                 }
                 .allowsHitTesting(false)
             }
         }
-        .onChange(of: direct.map(\.id).sorted() + relayed.map(\.id).sorted()) { zoom = 0 }
+        .onChange(of: direct.map(\.id).sorted() + relayed.map(\.id).sorted()) {
+            zoom = 0
+            selection = nil
+        }
     }
 
     /// Start with all paths visible, then let the user zoom into a group of neighbours.
@@ -283,51 +310,6 @@ struct NeighbourTopology: View {
         names[identity] ?? shortID(identity)
     }
 
-    /// Keep a direct card singular while making all of its relayed observations inspectable.
-    private func summary(_ entry: NeighbourEntry, graph: NeighbourDiagram) -> some View {
-        let others = graph.alternatives[entry.identity, default: []]
-        let own = direct.filter { $0.identity == entry.identity }
-        let host = entry.device ?? own.first { $0.medium == entry.medium }?.device
-        let shape = RoundedRectangle(cornerRadius: 8)
-        let detail = HStack(spacing: 10) {
-            name(entry.identity)
-            if let host { deviceLabel(host) }
-            if let relay = entry.relay {
-                Text("Via \(labelFor(relay)) · \(entry.hops) hops").foregroundStyle(Color.pale)
-            } else if others.count == 1, let other = others.first, let relay = other.relay {
-                Text("Also heard via \(labelFor(relay)) · \(other.hops) hops").foregroundStyle(Color.pale)
-            } else if others.isEmpty {
-                Text("Direct · \(entry.medium)").foregroundStyle(Color.pale)
-            }
-        }
-        let menu = Menu {
-            ForEach(own + others) { reading in
-                Button {
-                    selection = reading
-                } label: {
-                    let path = reading.relay.map { "Via \(labelFor($0)) · \(reading.hops) hops" } ?? "Direct"
-                    Text("\(path) · \(reading.medium)")
-                }
-            }
-        } label: {
-            TelemetryChoice(text: "Observations (\(own.count + others.count))")
-        }
-        .menuStyle(.button).menuIndicator(.hidden).buttonStyle(.plain)
-        return ViewThatFits(in: .horizontal) {
-            HStack(spacing: 12) {
-                detail.fixedSize(horizontal: true, vertical: false)
-                if !others.isEmpty { Spacer(minLength: 0); menu }
-            }
-            VStack(alignment: .leading, spacing: 6) {
-                detail.fixedSize(horizontal: false, vertical: true)
-                if !others.isEmpty { menu }
-            }
-        }
-        .frame(maxWidth: .infinity, alignment: .leading).padding(10)
-        .background(Color.coral.opacity(0.08), in: shape)
-        .overlay(shape.strokeBorder(Color.coral.opacity(0.48)))
-    }
-
     /// Show the host separately from the app identity and its one-hop status.
     private func deviceLabel(_ device: String) -> some View {
         HStack(spacing: 3) {
@@ -365,7 +347,7 @@ struct NeighbourTopology: View {
             .compactMap { $0 }.joined(separator: ", ")
         let next = NeighbourDiagram.toggledSelection(entry, current: selection, multipleRows: multipleRows)
         let selected = next == nil
-        let action = selected ? "Hide the observation details." : "Show the observation details below the graph."
+        let action = selected ? "Hide the observation details." : "Open neighbour details in the sidebar."
         let button = Button { selection = next } label: { label(selected) }
             .buttonStyle(.plain)
             .accessibilityLabel(detail)
@@ -378,4 +360,50 @@ struct NeighbourTopology: View {
     private func shortID(_ id: String) -> String {
         String(id.prefix(5)) + "…" + String(id.suffix(4))
     }
+}
+
+extension NeighbourDiagram.Layout {
+    /// Resolve alternate paths to the direct station, skipping inferred hops.
+    func card(for selection: NeighbourEntry) -> NeighbourDiagram.Card? {
+        for tier in tiers {
+            for card in tier.cards {
+                switch card.item {
+                case .station(let station) where station.hasDirect && station.id == selection.identity: return card
+                case .path(let entry, 0) where entry.id == selection.id: return card
+                default: continue
+                }
+            }
+        }
+        return nil
+    }
+
+    /// Centre the selected station or measured origin in the part of the graph outside the inspector.
+    func anchor(for selection: NeighbourEntry?, scale: CGFloat, viewport: CGSize) -> UnitPoint {
+        guard let selection, let card = card(for: selection) else { return .center }
+        return UnitPoint(
+            x: fraction(card.frame.midX * scale, total: width * scale, visible: viewport.width),
+            y: fraction(card.frame.midY * scale, total: height * scale, visible: viewport.height))
+    }
+
+    /// Convert a canvas coordinate into a scroll offset, clamped to the available travel.
+    private func fraction(_ centre: CGFloat, total: CGFloat, visible: CGFloat) -> CGFloat {
+        guard total > visible else { return 0.5 }
+        return max(0, min(1, (centre - visible / 2) / (total - visible)))
+    }
+}
+
+/// Bring a partially visible card into the outer telemetry scroll view without moving a visible card.
+private struct RevealNeighbourCard: NSViewRepresentable {
+    /// Scroll once after AppKit has placed the marker in the document view.
+    func makeNSView(context: Context) -> NSView {
+        let marker = NSView()
+        DispatchQueue.main.async { [weak marker] in
+            guard let marker, marker.window != nil else { return }
+            marker.scrollToVisible(marker.bounds.insetBy(dx: 0, dy: -6))
+        }
+        return marker
+    }
+
+    /// The view is recreated when the selected card moves.
+    func updateNSView(_ nsView: NSView, context: Context) {}
 }

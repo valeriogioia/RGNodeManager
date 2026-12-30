@@ -31,7 +31,8 @@ private func graphEntry(_ index: Int, relay: Int? = nil, medium: String = "LoRa"
     let viaOne = graphEntry(1, relay: 8, hops: 2)
     let viaTwo = graphEntry(1, relay: 9, medium: "Bluetooth", hops: 3)
     let graph = NeighbourDiagram(direct: [direct], relayed: [viaOne, viaTwo])
-    #expect(Set(graph.alternatives[direct.identity] ?? []) == [viaOne, viaTwo])
+    let inspection = NeighbourInspection(direct, direct: [direct], relayed: [viaOne, viaTwo])
+    #expect(inspection.readings == [direct, viaOne, viaTwo])
     #expect(graph.stations.filter(\.hasDirect).map(\.id) == [direct.identity])
     #expect(graph.stations.flatMap(\.origins).isEmpty)
     #expect(graph.layout(width: 732).tiers.count == 1)
@@ -186,7 +187,7 @@ private func checkGeometry(_ layout: NeighbourDiagram.Layout) {
                 graphEntry(2, relay: 1, medium: "Bluetooth", hops: 3)]
     let graph = NeighbourDiagram(direct: [source], relayed: rows)
     #expect(graph.stations.count == 2)
-    #expect(graph.alternatives.isEmpty)
+    #expect(NeighbourInspection(source, direct: [source], relayed: rows).readings == [source])
     let layout = graph.layout(width: 732)
     for row in rows {
         let edges = layout.arrows.filter { $0.source == row.id }
@@ -248,5 +249,60 @@ private func checkGeometry(_ layout: NeighbourDiagram.Layout) {
             #expect(frame.maxY == 136)
             if x == width / 2 { #expect(frame.midX == x) }
         }
+    }
+}
+
+/// The inspector docks only if the existing header and topology controls have enough space.
+@Test func neighbourSidebarWorkspace() {
+    for width: CGFloat in [940, 1120, 1280, 1440, 1700] {
+        let size = CGSize(width: width, height: 860)
+        let workspace = width - size.railWidth - 1
+        let layout = NeighbourSidebarLayout(workspace: workspace)
+        #expect(layout.overlay == (width < 1440))
+        #expect((320...380).contains(layout.width))
+        #expect(workspace - layout.width >= (layout.overlay ? 330 : 680))
+    }
+}
+
+/// Each alternate path uses its own signal and the role of the selected radio, even on a shared device.
+@Test func neighbourSidebarReadings() {
+    let own = graphEntry(1, device: 2)
+    let other = graphEntry(2)
+    let via = graphEntry(1, relay: 8, hops: 2)
+    let bluetooth = graphEntry(1, medium: "Bluetooth")
+    let forwarded = graphEntry(4, relay: 1)
+    var details = NeighbourInspection(own, direct: [own, bluetooth, other], relayed: [via, forwarded])
+    #expect(details.readings == [own, bluetooth, via])
+    #expect(details.directRole == .both)
+    details.entry = bluetooth
+    #expect(details.directRole == .direct)
+    #expect(details.device == nil)
+    details.entry = via
+    #expect(details.device == own.device)
+    #expect(NeighbourDiagram(direct: [own], relayed: [via]).layout(width: 720).card(for: via)?.id == own.identity)
+    #expect(details.entry.descriptionLine == "LoRa · 2 hops · 1 sample")
+    let filtered = NeighbourInspection(via, direct: [], relayed: [via])
+    #expect(filtered.readings == [via])
+    // A relay without a direct reading can also be the origin of a separate observation.
+    let layout = NeighbourDiagram(direct: [], relayed: [via, forwarded]).layout(width: 720)
+    #expect(layout.card(for: via)?.id == via.id)
+    #expect(filtered.device == nil)
+}
+
+/// A compact overlay can cover the rightmost card. Keep the actual observation within the visible canvas.
+@Test func neighbourSidebarRevealsSelectedCard() throws {
+    let direct = (0..<4).map { graphEntry($0) }
+    let distant = graphEntry(5, relay: 2, hops: 5)
+    let graph = NeighbourDiagram(direct: direct, relayed: [distant])
+    let layout = graph.layout(width: 720)
+    let view = CGSize(width: 305, height: 240)
+    for entry in direct + [distant] {
+        let anchor = layout.anchor(for: entry, scale: 1, viewport: view)
+        let id = entry.relay == nil ? entry.identity : entry.id
+        let card = try #require(layout.card(for: entry))
+        #expect(card.id == id)
+        let visible = CGRect(x: (layout.width - view.width) * anchor.x,
+                             y: (layout.height - view.height) * anchor.y, width: view.width, height: view.height)
+        #expect(visible.contains(card.frame))
     }
 }

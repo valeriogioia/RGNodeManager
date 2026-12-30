@@ -140,7 +140,9 @@ Switching views uses saved readings. Both refresh buttons share the same one-min
 
 Read the radio graph from the top down to see hop distance. The receiver sits above the **1 hop** neighbours. On a [crowded network](docs/screenshots/TopologyHops.png), both staggered rows belong to the same hop distance. Follow each arrow up to the next hop. Dotted lines and dashed boxes mark inferred steps. Only the last radio link has a signal reading. The board cannot verify the earlier path or guarantee a return route.
 
-If the board also heard a direct neighbour through a relay, select its one-hop card and open **Observations** to inspect either reading. Use **+** and **−** to zoom, scroll to pan and **Fit** to return to the overview.
+Select a card to open [Neighbour details](docs/screenshots/NeighbourSidebar.png) on the right. Choose **Observation** to compare readings for the same identity when available. For relayed announcements the signal belongs to the last hop into your receiver. Select another card to switch neighbours. Press **Esc**, click **×** or click the selected card again to close the panel. **List** keeps details on the expanded row.
+
+In [smaller windows](docs/screenshots/NeighbourSidebarCompact.png) the panel overlays the right side. Scroll the graph horizontally to reach other neighbours. Use **+** and **−** to zoom and **Fit** to return to the overview.
 
 [Setup](docs/screenshots/NeighbourSetup.png) · [Partial refresh and countdown](docs/screenshots/NeighbourProgress.png)
 

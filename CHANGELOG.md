@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### See neighbour details beside the topology
+
+Select a neighbour in **Combined** or **Radio observations** to see its identity, signal ratings, history and reception times in a right sidebar. The panel scrolls independently and overlays the graph in smaller windows. Choose **Observation** to compare paths when available. For relayed readings, the panel names the last radio link measured by the receiver.
+
 ### Understand neighbour roles
 
 Hover over **Direct**, **Relay**, **Direct · Relay** or the adjacent info icon in Topology to see what your node heard. The explanation appears just above the pointer.

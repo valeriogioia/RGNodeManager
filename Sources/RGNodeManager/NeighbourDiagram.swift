@@ -68,7 +68,6 @@ struct NeighbourDiagram {
     }
 
     let stations: [Station]
-    let alternatives: [String: [NeighbourEntry]]
     let compact: Bool
     let depths: [Int]
     let minimumWidth: CGFloat
@@ -87,8 +86,6 @@ struct NeighbourDiagram {
         self.compact = compact
         let heard = Dictionary(grouping: direct, by: \.identity)
         let forwarded = Dictionary(grouping: relayed) { $0.relay ?? "" }
-        let otherPaths = relayed.filter { heard[$0.identity] != nil }.sorted { $0.id < $1.id }
-        alternatives = Dictionary(grouping: otherPaths, by: \.identity)
         let ids = Set(heard.keys).union(forwarded.keys)
         let groups = ids.map { id in
             let own = heard[id, default: []]

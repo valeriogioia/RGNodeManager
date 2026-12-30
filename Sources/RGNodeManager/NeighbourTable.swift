@@ -1,6 +1,10 @@
 import SwiftUI
 
 extension NeighbourEntry {
+    var descriptionLine: String {
+        "\(medium) · \(hops) \(hops == 1 ? "hop" : "hops") · \(samples) \(samples == 1 ? "sample" : "samples")"
+    }
+
     /// Preserve quarter-decibel precision and distinguish missing measurements from zero.
     func signal(_ index: Int, ratio: Bool) -> String {
         let series = ratio ? snr : rssi
@@ -112,42 +116,9 @@ struct NeighbourInspector: View {
                 identifier("Relay", relay)
                 Note("Last-leg signal from the relay to the receiving node. Earlier links are unknown.")
             }
-            Text("\(entry.medium) · \(entry.hops) \(entry.hops == 1 ? "hop" : "hops") · \(entry.samples) \(entry.samples == 1 ? "sample" : "samples")")
+            Text(entry.descriptionLine)
                 .fontWeight(.medium)
-            Line()
-            Text("Last reception").font(.headline)
-            HStack(alignment: .top, spacing: 20) {
-                SignalIndicator(title: "Signal strength (RSSI)", value: entry.signal(0, ratio: false), unit: "dBm",
-                                rating: SignalRating.strength(entry.rssi.first.flatMap { $0 }))
-                if entry.medium == "LoRa" {
-                    SignalIndicator(title: "Signal quality (SNR)", value: entry.signal(0, ratio: true), unit: "dB",
-                                    rating: SignalRating.snr(entry.snr.first.flatMap { $0 }, factor: spreadingFactor))
-                }
-            }
-            if entry.medium == "LoRa" {
-                Text(SignalRating.factorDescription(spreadingFactor)).foregroundStyle(Color.pale)
-            }
-            if entry.samples == 1 {
-                Note("Only one sample so far. More readings are needed to judge stability.", "info.circle")
-            }
-            Line()
-            Grid(alignment: .trailing, horizontalSpacing: 12, verticalSpacing: 6) {
-                GridRow {
-                    Text("Signal").gridColumnAlignment(.leading)
-                    ForEach(["Last", "Smoothed", "Lowest", "Highest"], id: \.self) { Text($0) }
-                }.foregroundStyle(Color.pale)
-                GridRow {
-                    Text("RSSI (dBm)")
-                    ForEach(0..<4) { Text(entry.signal($0, ratio: false)) }
-                }
-                GridRow {
-                    Text("SNR (dB)")
-                    ForEach(0..<4) { Text(entry.signal($0, ratio: true)) }
-                }
-            }.monospacedDigit()
-            if entry.medium == "Bluetooth" { Text("Bluetooth does not report SNR.").foregroundStyle(Color.pale) }
-            time("First heard", entry.first)
-            time("Last heard", entry.last)
+            NeighbourSignalDetails(entry: entry, spreadingFactor: spreadingFactor)
         }.font(.system(size: 14)).telemetryInset(12)
     }
 
@@ -157,6 +128,76 @@ struct NeighbourInspector: View {
             Text([title, names[hash]].compactMap { $0 }.joined(separator: " · ")).foregroundStyle(Color.pale)
             AddressRow(address: hash)
         }
+    }
+}
+
+/// Share signal ratings, sample caveats and timestamps across List and the narrow inspector.
+struct NeighbourSignalDetails: View {
+    let entry: NeighbourEntry
+    let spreadingFactor: String?
+    var sidebar = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Line()
+            Text("Last reception").font(.headline)
+            let stack = sidebar ? AnyLayout(VStackLayout(alignment: .leading, spacing: 14))
+                : AnyLayout(HStackLayout(alignment: .top, spacing: 20))
+            stack {
+                SignalIndicator(title: "Signal strength (RSSI)", value: entry.signal(0, ratio: false), unit: "dBm",
+                                rating: SignalRating.strength(entry.rssi.first.flatMap { $0 }), inline: sidebar)
+                if entry.medium == "LoRa" {
+                    SignalIndicator(title: "Signal quality (SNR)", value: entry.signal(0, ratio: true), unit: "dB",
+                                    rating: SignalRating.snr(entry.snr.first.flatMap { $0 }, factor: spreadingFactor), inline: sidebar)
+                }
+            }
+            if entry.medium == "LoRa" {
+                Text(SignalRating.factorDescription(spreadingFactor)).foregroundStyle(Color.pale)
+            }
+            if entry.samples == 1 {
+                Note("Only one sample so far. More readings are needed to judge stability.", "info.circle")
+            }
+            Line()
+            if sidebar {
+                Text("Signal history").font(.headline)
+                verticalHistory
+            } else {
+                Grid(alignment: .trailing, horizontalSpacing: 12, verticalSpacing: 6) {
+                    GridRow {
+                        Text("Signal").gridColumnAlignment(.leading)
+                        ForEach(["Last", "Smoothed", "Lowest", "Highest"], id: \.self) { Text($0) }
+                    }.foregroundStyle(Color.pale)
+                    GridRow {
+                        Text("RSSI (dBm)")
+                        ForEach(0..<4) { Text(entry.signal($0, ratio: false)) }
+                    }
+                    GridRow {
+                        Text("SNR (dB)")
+                        ForEach(0..<4) { Text(entry.signal($0, ratio: true)) }
+                    }
+                }.monospacedDigit()
+            }
+            if entry.medium == "Bluetooth" { Text("Bluetooth does not report SNR.").foregroundStyle(Color.pale) }
+            time("First heard", entry.first)
+            time("Last heard", entry.last)
+        }
+    }
+
+    private var verticalHistory: some View {
+        Grid(alignment: .trailing, horizontalSpacing: 12, verticalSpacing: 7) {
+            GridRow {
+                Color.clear.frame(height: 1).gridColumnAlignment(.leading)
+                Text("RSSI (dBm)")
+                if entry.medium == "LoRa" { Text("SNR (dB)") }
+            }.foregroundStyle(Color.pale)
+            ForEach(Array(["Last", "Smoothed", "Lowest", "Highest"].enumerated()), id: \.offset) { index, title in
+                GridRow {
+                    Text(title).foregroundStyle(Color.pale)
+                    Text(entry.signal(index, ratio: false))
+                    if entry.medium == "LoRa" { Text(entry.signal(index, ratio: true)) }
+                }
+            }
+        }.monospacedDigit()
     }
 
     /// Firmware ages are relative to the request clock. Include the local time zone for comparison.
