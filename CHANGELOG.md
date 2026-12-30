@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 1.5.0 - 2026-12-30
+
 ### See neighbour details beside the graph
 
 Open **Telemetry → Neighbours → Topology** and select a neighbour in **Combined** or **Radio observations**. A sidebar opens on the right with the neighbour’s identity, signal ratings, history and reception times. Scroll through the details without moving the graph. If the same neighbour was heard in more than one way, use **Observation** to compare readings.
