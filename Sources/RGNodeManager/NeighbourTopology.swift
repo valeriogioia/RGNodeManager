@@ -10,8 +10,22 @@ struct NeighbourTopology: View {
     var compact = false
     var coveredWidth: CGFloat = 0
     @Environment(\.managerSize) private var size
+    @Environment(\.colorSchemeContrast) private var contrast
     @State private var viewport: CGFloat = 0
     @State private var zoom: CGFloat = 0
+
+    private var mutedOpacity: Double { contrast == .increased ? 0.82 : 0.62 }
+    private var pathColor: Color { TelemetryPalette.path }
+
+    /// Describe the same observation to VoiceOver without implying that earlier relays are identified.
+    private var pathDescription: String {
+        guard let selection else { return "" }
+        let source = labelFor(selection.identity)
+        guard let relay = selection.relay else { return "Selected path from \(source), direct over \(selection.medium)" }
+        let count = selection.hops - 2
+        let inferred = count == 0 ? "" : count == 1 ? "one unknown relay, " : "\(count) unknown relays, "
+        return "Selected path from \(source), \(inferred)via \(labelFor(relay)), last hop over \(selection.medium)"
+    }
 
     var body: some View {
         let graph = NeighbourDiagram(direct: direct, relayed: relayed, compact: compact)
@@ -61,7 +75,7 @@ struct NeighbourTopology: View {
                 Text("Scroll to pan. Choose Fit to see the whole graph.").foregroundStyle(Color.ice)
             }
             Text(compact ? "Radio observations show received announcements. Messages can take a different path."
-                 : "Arrows point toward the receiver. Dotted lines show inferred hops. Signal readings cover only the last radio link. A relay counts as direct only when the board hears its own announcement.")
+                 : "Arrows point toward the receiver. Earlier hops are inferred. Signal readings cover only the last radio link. A relay counts as direct only when the board hears its own announcement.")
                 .foregroundStyle(Color.pale).fixedSize(horizontal: false, vertical: true)
         }
         .font(.system(size: 14))
@@ -136,9 +150,11 @@ struct NeighbourTopology: View {
             .padding(.horizontal, 8)
             .frame(width: hub.width, height: hub.height)
             .background(Color.navy, in: RoundedRectangle(cornerRadius: 12))
-            .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Color.ice))
+            .overlay(RoundedRectangle(cornerRadius: 12)
+                .strokeBorder(selection == nil ? Color.ice : pathColor, lineWidth: selection == nil ? 1 : 2.5))
             .position(x: hub.midX, y: hub.midY)
             .accessibilityElement(children: .ignore).accessibilityLabel("Receiver, \(centerName)")
+            .accessibilityValue(pathDescription)
             .accessibilitySortPriority(1)
             ForEach(layout.tiers) { tier in
                 Line().position(x: layout.width / 2, y: tier.hop == 1 ? hub.maxY + 13 : tier.top - 32)
@@ -147,13 +163,25 @@ struct NeighbourTopology: View {
                           stations: tier.hop == 1 ? tier.cards.count : nil)
             }
             Canvas { context, _ in
-                for arrow in layout.arrows { draw(arrow, in: &context) }
+                // Paint the entire selected path last so crossings cannot hide a highlighted segment.
+                var background = context
+                if selection != nil { background.opacity = contrast == .increased ? 0.45 : 0.25 }
+                for arrow in layout.arrows where !arrow.isOnPath(selection) {
+                    draw(arrow, in: &background, highlighted: false)
+                }
+                if let selection {
+                    for arrow in layout.arrows where arrow.isOnPath(selection) {
+                        draw(arrow, in: &context, highlighted: true)
+                    }
+                }
             }
             .frame(width: layout.width, height: layout.height)
             .accessibilityHidden(true).allowsHitTesting(false)
             ForEach(layout.tiers) { tier in
                 ForEach(tier.cards) { card in
-                    cardView(card)
+                    let emphasis = card.item.emphasis(for: selection)
+                    cardView(card, emphasis: emphasis)
+                        .opacity(emphasis == .muted ? mutedOpacity : 1)
                         .position(x: card.frame.midX, y: card.frame.midY)
                 }
             }
@@ -186,18 +214,17 @@ struct NeighbourTopology: View {
     }
 
     /// End every wire at its own upward arrowhead, including both media on a shared station.
-    private func draw(_ arrow: NeighbourDiagram.Arrow, in context: inout GraphicsContext) {
+    private func draw(_ arrow: NeighbourDiagram.Arrow, in context: inout GraphicsContext, highlighted: Bool) {
         let medium = arrow.medium ?? "Earlier hops"
-        let highlighted: Bool
-        if let selection {
-            highlighted = arrow.medium == nil ? selection.id == arrow.source
-                : (selection.relay ?? selection.identity) == arrow.source && selection.medium == arrow.medium
-        } else {
-            highlighted = false
-        }
-        let color = highlighted && medium == "LoRa" ? Color.ice : tint(medium)
+        let color = highlighted && medium != "Bluetooth" ? pathColor : tint(medium)
         var style = stroke(medium)
-        if highlighted { style.lineWidth += 1.1 }
+        if highlighted {
+            style.lineWidth = 4.5
+            if arrow.medium == nil { style.dash = [8, 8] }
+            if medium == "Bluetooth" { style.dash = [3, 7] }
+        }
+        let wing = highlighted ? arrow.highlightedWing : arrow.wing
+        let headHeight: CGFloat = highlighted ? 11 : 7
         let middle = (arrow.bendStart.y + arrow.bendEnd.y) / 2
         let tip = arrow.end
         var wire = Path()
@@ -205,33 +232,36 @@ struct NeighbourTopology: View {
         wire.addLine(to: arrow.bendStart)
         wire.addCurve(to: arrow.bendEnd, control1: CGPoint(x: arrow.start.x, y: middle),
                       control2: CGPoint(x: tip.x, y: middle))
-        wire.addLine(to: CGPoint(x: tip.x, y: tip.y + 5))
+        wire.addLine(to: CGPoint(x: tip.x, y: tip.y + headHeight - 2))
         context.stroke(wire, with: .color(color), style: style)
         var head = Path()
         head.move(to: tip)
-        head.addLine(to: CGPoint(x: tip.x - arrow.wing, y: tip.y + 7))
-        head.addLine(to: CGPoint(x: tip.x + arrow.wing, y: tip.y + 7))
+        head.addLine(to: CGPoint(x: tip.x - wing, y: tip.y + headHeight))
+        head.addLine(to: CGPoint(x: tip.x + wing, y: tip.y + headHeight))
         head.closeSubpath()
         context.fill(head, with: .color(color))
     }
 
     /// An inferred relay cannot be selected as if it were a measured neighbour.
-    @ViewBuilder private func cardView(_ card: NeighbourDiagram.Card) -> some View {
+    @ViewBuilder private func cardView(_ card: NeighbourDiagram.Card, emphasis: NeighbourDiagram.Emphasis) -> some View {
         let frame = card.frame
         let shape = RoundedRectangle(cornerRadius: 9)
         switch card.item {
         case .station(let station):
-            stationCard(station, frame: frame)
+            stationCard(station, frame: frame, emphasis: emphasis)
         case .path(let entry, let unknown) where unknown > 0:
+            let active = emphasis == .relay
             let label = unknown == 1 ? "Unknown relay" : "\(unknown) unknown relays"
             HStack(spacing: 4) {
                 if frame.width > 145 { Image(systemName: "questionmark.circle") }
                 Text(label).lineLimit(2).multilineTextAlignment(.center)
             }
-            .font(.system(size: 13)).foregroundStyle(Color.pale)
+            .font(.system(size: 13, weight: active ? .semibold : .regular))
+            .foregroundStyle(active ? Color.white : Color.pale)
             .frame(width: frame.width, height: frame.height)
-            .overlay(shape.strokeBorder(selection?.id == entry.id ? Color.ice : Color.pale,
-                                        style: StrokeStyle(lineWidth: 1, dash: [4, 4])))
+            .background(active ? pathColor.opacity(0.10) : .clear, in: shape)
+            .overlay(shape.strokeBorder(active ? pathColor : Color.pale,
+                                        style: StrokeStyle(lineWidth: active ? 2.5 : 1, dash: active ? [7, 5] : [4, 4])))
             .accessibilityElement(children: .ignore).accessibilityLabel("\(label) for \(labelFor(entry.identity))")
         case .path(let entry, _):
             observationButton(entry) { selected in
@@ -247,21 +277,25 @@ struct NeighbourTopology: View {
                 .frame(width: frame.width, height: frame.height)
                 .background(selected ? Color.coral.opacity(0.18) : .clear, in: shape)
                 .background(Color.navy, in: shape)
-                .overlay(shape.strokeBorder(selected ? Color.coral : Color.border))
+                .overlay(shape.strokeBorder(selected ? Color.coral : Color.border, lineWidth: selected ? 2.5 : 1))
                 .contentShape(shape)
             }
         }
     }
 
     /// Show a single identity with an independent selection target for each directly heard medium.
-    private func stationCard(_ station: NeighbourDiagram.Station, frame: CGRect) -> some View {
+    private func stationCard(_ station: NeighbourDiagram.Station, frame: CGRect,
+                             emphasis: NeighbourDiagram.Emphasis) -> some View {
         let mixed = station.links.count > 1
-        let selected = selection?.identity == station.id && station.hasDirect
+        let selected = emphasis == .origin
+        let relay = emphasis == .relay
         let shape = RoundedRectangle(cornerRadius: 9)
         let border = mixed ? Color.ice : tint(station.links[0].medium)
+        let outline = selected ? Color.coral : relay ? pathColor : border
         return VStack(spacing: 0) {
             if mixed { name(station.id).padding(.horizontal, 6).frame(height: 22) }
             ForEach(station.links) { link in
+                let muted = relay && link.medium != selection?.medium
                 if let entry = link.direct {
                     observationButton(entry, role: link.role, multipleRows: mixed) { highlighted in
                         VStack(spacing: 2) {
@@ -276,6 +310,7 @@ struct NeighbourTopology: View {
                         .background(highlighted ? Color.coral.opacity(0.18) : .clear, in: shape)
                         .contentShape(Rectangle())
                     }
+                    .opacity(muted ? mutedOpacity : 1)
                 } else {
                     let detail = "Last relay, \(names[station.id] ?? "") \(station.id), \(link.medium)"
                     VStack(spacing: 4) {
@@ -288,13 +323,15 @@ struct NeighbourTopology: View {
                     .padding(.horizontal, 5).frame(maxWidth: .infinity, maxHeight: .infinity)
                     .accessibilityElement(children: .ignore).accessibilityLabel(detail)
                     .accessibilityHint(link.role.explanation)
+                    .opacity(muted ? mutedOpacity : 1)
                 }
             }
         }
         .font(.system(size: 12)).lineLimit(1).minimumScaleFactor(0.8)
         .frame(width: frame.width, height: frame.height)
+        .background(relay ? pathColor.opacity(0.10) : .clear, in: shape)
         .background(Color.navy, in: shape)
-        .overlay(shape.strokeBorder(selected ? Color.coral : border, lineWidth: selected ? 2 : 1))
+        .overlay(shape.strokeBorder(outline, lineWidth: selected || relay ? 2.5 : 1))
     }
 
     /// Keep the full label and hash available through the observation button.
