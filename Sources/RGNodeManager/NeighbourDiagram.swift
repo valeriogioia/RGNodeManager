@@ -7,7 +7,7 @@ struct NeighbourDiagram {
         let direct: NeighbourEntry?
         let forwards: Bool
         var id: String { medium }
-        var role: String { direct == nil ? "Relay" : forwards ? "Direct · Relay" : "Direct" }
+        var role: NeighbourRole { direct == nil ? .relay : forwards ? .both : .direct }
     }
 
     /// Keep a relay's own signal separate from every observation it forwarded.
@@ -72,6 +72,15 @@ struct NeighbourDiagram {
     let compact: Bool
     let depths: [Int]
     let minimumWidth: CGFloat
+
+    /// Toggle the highlighted card, keeping separate paths and radio rows independently selectable.
+    static func toggledSelection(_ entry: NeighbourEntry, current: NeighbourEntry?,
+                                 multipleRows: Bool = false) -> NeighbourEntry? {
+        guard let current, current.identity == entry.identity else { return entry }
+        if entry.relay != nil { return current.id == entry.id ? nil : entry }
+        // A direct card also represents alternate paths chosen from Observations.
+        return multipleRows && current.medium != entry.medium ? entry : nil
+    }
 
     /// A device hash describes an app's host. Only full identity hashes can join observations.
     init(direct: [NeighbourEntry], relayed: [NeighbourEntry], compact: Bool = false) {
