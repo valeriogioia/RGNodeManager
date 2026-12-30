@@ -66,8 +66,8 @@ private func graphEntry(_ index: Int, relay: Int? = nil, medium: String = "LoRa"
         let station = try #require(graph.stations.first)
         #expect(station.links.compactMap(\.direct) == own)
         #expect(station.links.map(\.forwards) == [false, true])
-        #expect(station.links[0].role == "Direct")
-        #expect(station.links[1].role == (own.count == 1 ? "Relay" : "Direct · Relay"))
+        #expect(station.links[0].role == .direct)
+        #expect(station.links[1].role == (own.count == 1 ? .relay : .both))
         #expect(layout.arrows.compactMap(\.medium) == ["LoRa", "Bluetooth"])
         #expect(layout.arrows.last?.destination == lora.identity)
         #expect(layout.arrows[0].end.x < layout.arrows[1].end.x)
@@ -81,7 +81,7 @@ private func graphEntry(_ index: Int, relay: Int? = nil, medium: String = "LoRa"
     let graph = NeighbourDiagram(direct: [source], relayed: rows, compact: compact)
     let layout = graph.layout(width: 732)
     #expect(graph.stations.count == 1)
-    #expect(graph.stations[0].links[0].role == "Direct · Relay")
+    #expect(graph.stations[0].links[0].role == .both)
     #expect(graph.stations[0].links[0].direct == source)
     #expect(graph.stations[0].origins == rows)
     #expect(layout.tiers.map { $0.cards.count } == [1, 7, 4])
@@ -236,4 +236,17 @@ private func checkGeometry(_ layout: NeighbourDiagram.Layout) {
     #expect(next == bluetooth)
     #expect(NeighbourDiagram.toggledSelection(bluetooth, current: next, multipleRows: true) == nil)
     #expect(NeighbourDiagram.toggledSelection(lora, current: next, multipleRows: true) == lora)
+}
+
+/// The explanation must stay above the pointer even at the edges of a zoomed graph.
+@Test @MainActor func neighbourRoleTipPosition() {
+    for width: CGFloat in [250, 544, 940, 1120, 1440] {
+        for x in [0, width / 2, width] {
+            let frame = NeighbourRoleTip.frame(above: CGPoint(x: x, y: 170), width: width)
+            #expect(frame.minX >= 8)
+            #expect(frame.maxX <= width - 8)
+            #expect(frame.maxY == 136)
+            if x == width / 2 { #expect(frame.midX == x) }
+        }
+    }
 }

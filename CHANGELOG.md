@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Understand neighbour roles
+
+Hover over **Direct**, **Relay**, **Direct · Relay** or the adjacent info icon in Topology to see what your node heard. The explanation appears just above the pointer.
+
 ### Deselect a neighbour in Topology
 
 Click the selected card again to clear the highlight and close its details. On a card with two radio links, click the other row to switch readings.

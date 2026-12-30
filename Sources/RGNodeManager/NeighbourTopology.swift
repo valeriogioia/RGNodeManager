@@ -42,6 +42,14 @@ struct NeighbourTopology: View {
         }
         .font(.system(size: 14))
         .telemetryInset(inset)
+        .overlayPreferenceValue(RoleHover.self) { hover in
+            if let hover {
+                GeometryReader { area in
+                    NeighbourRoleTip(role: hover.role, pointer: area[hover.pointer], width: area.size.width)
+                }
+                .allowsHitTesting(false)
+            }
+        }
         .onChange(of: direct.map(\.id).sorted() + relayed.map(\.id).sorted()) { zoom = 0 }
     }
 
@@ -231,7 +239,7 @@ struct NeighbourTopology: View {
                     observationButton(entry, role: link.role, multipleRows: mixed) { highlighted in
                         VStack(spacing: 2) {
                             if !mixed { name(station.id) }
-                            Text(link.role).foregroundStyle(Color.pale)
+                            NeighbourRoleLabel(role: link.role)
                             let strength = entry.rssi.first.flatMap { $0 }.map { "\($0.formatted()) dBm" } ?? "—"
                             Text("\(link.medium) · \(strength)").monospacedDigit().foregroundStyle(tint(link.medium))
                             if let device = entry.device { deviceLabel(device) }
@@ -245,10 +253,14 @@ struct NeighbourTopology: View {
                     let detail = "Last relay, \(names[station.id] ?? "") \(station.id), \(link.medium)"
                     VStack(spacing: 4) {
                         if !mixed { name(station.id) }
-                        Text("Relay · " + link.medium).foregroundStyle(tint(link.medium))
+                        HStack(spacing: 4) {
+                            NeighbourRoleLabel(role: link.role)
+                            Text("· " + link.medium).foregroundStyle(tint(link.medium))
+                        }
                     }
                     .padding(.horizontal, 5).frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .accessibilityElement(children: .ignore).accessibilityLabel(detail).help(detail)
+                    .accessibilityElement(children: .ignore).accessibilityLabel(detail)
+                    .accessibilityHint(link.role.explanation)
                 }
             }
         }
@@ -263,6 +275,7 @@ struct NeighbourTopology: View {
         Text(labelFor(identity))
             .font(.system(size: 14, weight: .semibold, design: names[identity] == nil ? .monospaced : .default))
             .lineLimit(1).truncationMode(.middle)
+            .help(labelFor(identity) + " " + identity)
     }
 
     /// Use exactly the name supplied by the existing neighbour resolver.
@@ -324,6 +337,7 @@ struct NeighbourTopology: View {
                 .truncationMode(.middle)
         }
         .foregroundStyle(Color.pale).lineLimit(1).minimumScaleFactor(0.8)
+        .help("Device · " + device)
     }
 
     /// Format the most recent signal from this observation only. Bluetooth has no SNR.
@@ -335,12 +349,14 @@ struct NeighbourTopology: View {
     }
 
     /// Share keyboard activation and the full observation label between origin and relay cards.
-    private func observationButton(_ entry: NeighbourEntry, role: String? = nil,
-                                   multipleRows: Bool = false, @ViewBuilder label: (Bool) -> some View) -> some View {
+    @ViewBuilder private func observationButton(
+        _ entry: NeighbourEntry, role: NeighbourRole? = nil, multipleRows: Bool = false,
+        @ViewBuilder label: (Bool) -> some View
+    ) -> some View {
         let name = names[entry.identity] ?? "Identity"
         let hops = entry.hops == 1 ? "1 hop" : "\(entry.hops) hops"
         let source = entry.relay.map { "via relay \(names[$0] ?? "") \($0), last hop" }
-            ?? (role ?? "Direct")
+            ?? (role?.rawValue ?? "Direct")
         let host = entry.device.map { device in
             "app on device " + [names[device], device].compactMap { $0 }.joined(separator: " ")
         }
@@ -349,12 +365,13 @@ struct NeighbourTopology: View {
             .compactMap { $0 }.joined(separator: ", ")
         let next = NeighbourDiagram.toggledSelection(entry, current: selection, multipleRows: multipleRows)
         let selected = next == nil
-        return Button { selection = next } label: { label(selected) }
+        let action = selected ? "Hide the observation details." : "Show the observation details below the graph."
+        let button = Button { selection = next } label: { label(selected) }
             .buttonStyle(.plain)
             .accessibilityLabel(detail)
-            .accessibilityHint(selected ? "Hide the observation details." : "Show the observation details below the graph.")
+            .accessibilityHint(role.map { $0.explanation + " " + action } ?? action)
             .accessibilityAddTraits(selected ? .isSelected : [])
-            .help(detail)
+        if role == nil { button.help(detail) } else { button }
     }
 
     /// Keep both ends visible in small marks. The full label is available on focus and hover.

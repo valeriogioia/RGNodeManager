@@ -7,7 +7,7 @@ struct NeighbourDiagram {
         let direct: NeighbourEntry?
         let forwards: Bool
         var id: String { medium }
-        var role: String { direct == nil ? "Relay" : forwards ? "Direct · Relay" : "Direct" }
+        var role: NeighbourRole { direct == nil ? .relay : forwards ? .both : .direct }
     }
 
     /// Keep a relay's own signal separate from every observation it forwarded.
