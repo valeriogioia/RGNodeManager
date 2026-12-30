@@ -237,6 +237,8 @@ function telemetryExamples() {
         ["TelemetryHistory", "Counter history", "Keep each cumulative reading and break the line when a counter resets."],
         ["NeighbourTopology", "Combined", "Open here. Keep separate times and refresh actions for the route and radio observations."],
         ["NeighbourNamesTopology", "Radio observations", "Follow arrows up through the hop bands. Only the final radio link has a measured signal."],
+        ["TopologyPath", "Selected path", "Trace the selected neighbour through the highlighted relays. Dashed cyan segments mark inferred hops. Other cards remain selectable."],
+        ["TopologyPathBluetooth", "Selected Bluetooth path", "Highlight the last relay and keep the Bluetooth arrow violet. Dim its other radio link."],
         ["NeighbourSidebar", "Neighbour details", "Keep the heading and close button visible while details scroll beside the graph. Use Observation to compare readings."],
         ["NeighbourSidebarCompact", "Compact neighbour details", "Overlay the right edge and keep the selected card visible. Escape closes the panel."],
         ["NeighbourSidebarRelay", "Relayed neighbour details", "Identify which link the signal describes. Keep copy actions for the identity and relay separate."],
